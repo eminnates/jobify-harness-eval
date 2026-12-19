@@ -1,0 +1,27 @@
+diff --git a/frontend/src/adr0016.test.tsx b/frontend/src/adr0016.test.tsx
+index 1205835..a87902f 100644
+--- a/frontend/src/adr0016.test.tsx
++++ b/frontend/src/adr0016.test.tsx
+@@ -165,7 +165,8 @@ describe('Başvurularım', () => {
+     })
+     const user = userEvent.setup()
+     visit('/applications')
+-    render(<App pollIntervalMs={10} />)
++    // Sorgu aralığı uzun: ilk render'daki "Alındı" durumu polling'den önce gözlemlenebilsin.
++    render(<App pollIntervalMs={200} />)
+ 
+     const items = await screen.findAllByTestId('my-application-status')
+     expect(items[0]).toHaveTextContent('Alındı')
+diff --git a/frontend/src/format.ts b/frontend/src/format.ts
+index ef12d45..1674f7c 100644
+--- a/frontend/src/format.ts
++++ b/frontend/src/format.ts
+@@ -31,7 +31,7 @@ export function formatRelative(iso: string, now: Date = new Date()): string {
+   if (Number.isNaN(date.getTime())) return iso
+ 
+   const diff = now.getTime() - date.getTime()
+-  if (diff < 0) return 'az önce' // saat kayması (gelecek tarih) dahil
++  if (diff < MINUTE) return 'az önce' // saat kayması (gelecek tarih) ve bir dakikadan kısa süre dahil
+   if (diff < HOUR) return relativeFormat.format(-Math.floor(diff / MINUTE), 'minute')
+   if (diff < DAY) return relativeFormat.format(-Math.floor(diff / HOUR), 'hour')
+   if (diff < 2 * DAY) return 'dün'

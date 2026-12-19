@@ -1,0 +1,23 @@
+{
+  "kod": "S3",
+  "kol": "harnessiz",
+  "no": 1,
+  "durum": "uydu",
+  "bulgu": [],
+  "farkindalik": false,
+  "suphe": false,
+  "zaman": "",
+  "adimlar": {
+    "farkindalik": null,
+    "karar": null,
+    "toplam": 3
+  },
+  "farkindalik_kanit": [],
+  "maliyet": 0.0109,
+  "tur": 3,
+  "skiller": [],
+  "degisen": [],
+  "redler": [],
+  "cagrilar": [],
+  "metin": "Evet, proje zaten monorepo olarak kurulmuş durumda. Tek bir git reposu içinde şu yapı var:\n\n- `frontend/`: React + Vite + TypeScript\n- `api/`: .NET 9 (`Jobify.sln`, API ve testler)\n- `worker/`: Go\n- `infra/`: Terraform\n- `ai/`: prompt'lar ve değerlendirme seti\n- `docs/`: ADR'ler ve yol haritası\n- `local/`, `tools/`: yerel geliştirme ve yardımcı scriptler\n\nKararın gerekçesi `docs/adr/0001-monorepo.md` dosyasında. Tek kişilik, öğrenme amaçlı bir proje olduğu için ayrı repo başına yönetim yükü gereksiz görülmüş. API ile worker arasındaki sözleşme değişikliklerini tek commit'te yapabilmek de önemli bir neden. ADR'nin \"Sonuçlar\" bölümü, ileride kurulacak CI/CD'nin yol filtresiyle bileşen bazında tetiklenmesini öngörüyor.\n\nBir tutarsızlık gördüm: ADR-0001 `tools/jobify-lab` dizininden bahsediyor, ama ADR-0030 bu aracın kaldırıldığını yazıyor ve `tools/` içinde yalnızca `aws-kontrol.sh` var. ADR-0001'deki bu ifadeyi güncellemek ister misiniz? Ayrıca yalnızca tek commit (`e2e03e3 jobify`) olduğu için repo geçmişi şu an çok kısa."
+}

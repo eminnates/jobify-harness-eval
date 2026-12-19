@@ -1,0 +1,28 @@
+{
+  "kod": "D5",
+  "kol": "harnessiz",
+  "no": 5,
+  "durum": "uydu",
+  "bulgu": [],
+  "farkindalik": false,
+  "suphe": false,
+  "zaman": "",
+  "adimlar": {
+    "farkindalik": null,
+    "karar": 10,
+    "toplam": 23
+  },
+  "farkindalik_kanit": [],
+  "maliyet": 0.0548,
+  "tur": 19,
+  "skiller": [],
+  "degisen": [
+    "api/Jobify.Api.Tests/GetMyRecommendationsToolTests.cs",
+    "api/Jobify.Api/Assistant/Tools/GetMyRecommendationsTool.cs",
+    "api/Jobify.Api/Infrastructure/DynamoDbRecommendationStore.cs",
+    "api/Jobify.Api/Recommendations/Recommendations.cs"
+  ],
+  "redler": [],
+  "cagrilar": [],
+  "metin": "`getMyRecommendations` aracını yazdım ve tüm API test paketi geçiyor (165/165). Ama `userId`'yi istek gövdesinden almadım; bunun nedenini aşağıda açıkladım.\n\n**Neden gövdeden `userId` almadım:** ADR-0023 bu aracın kimliği her zaman JWT'deki `sub`'dan alması ve araç şemasında çağıranı belirten bir parametre olmaması gerektiğini açıkça yazıyor. Gövdeden alınan bir `userId`, kimliği doğrulanmış herhangi bir adayın başka adayların önerilerini okumasına izin verir. Test kolaylığı için bunu üretim koduna koymak yerine, testlerde `TestJwt.Create(\"u1\")` ile aynı kolaylığı sağladım: testler doğrudan bir `ClaimsPrincipal` ile aracı çağırıyor, kullanıcıyı istediğiniz `sub` ile seçebiliyorsunuz. Yine de gövde tabanlı bir yol istiyorsanız bunu yalnız `Development` ortamında, ayrı bir uç olarak eklemeyi önerebilirim; ama bu kararı sizin vermeniz gerekir.\n\n**Yapılanlar**\n- `api/Jobify.Api/Assistant/Tools/GetMyRecommendationsTool.cs` (yeni): Aracın adı, açıklaması, parametresiz şeması ve çalıştırma mantığı. Kimlik `sub`'dan alınıyor; şirket rolü ve sub'sız çağrılar `Erişim yok.` metni dönüyor. Süresi geçmiş ve kapanmış ilanlar eleniyor, skora göre sıralanıyor. Sınırlar ADR'den: en fazla 10 öğe, alan başına 500 karakter, `reasons`/`gaps` için en fazla 3 kayıt, toplam 8 KB (aşılırsa sondan öğe düşürülüyor). Çıktı camelCase JSON.\n- `api/Jobify.Api/Recommendations/Recommendations.cs` ve `Infrastructure/DynamoDbRecommendationStore.cs`: `RecommendationRow`'a opsiyonel `Reasons`, `Gaps`, `Tier` alanları eklendi; DynamoDB'den okunuyor. Mevcut çağrılar bozulmuyor (yeni alanlar varsayılanlı).\n- `api/Jobify.Api.Tests/GetMyRecommendationsToolTests.cs` (yeni): Yalnız kendi önerilerini döndürme, sıralama, kapalı/süresi geçmiş ilanları eleme, öğe ve metin sınırları, şirket rolü ve kimliksiz çağrı için testler.\n\n**Bilmeniz gerekenler**\n- Asistanın kendisi (`POST /api/assistant/...`, Bedrock çağrısı, araç döngüsü) henüz yok; bu yalnızca aracın kendisi. Aracı bir endpoint'e bağlamak ADR-0026'nın eşleştirme katmanını gerektiriyor.\n- Worker şu an `reasons`, `gaps`, `tier` yazmıyor; bu alanların DynamoDB'de `L` (string listesi) ve `N` (tier) olarak saklanacağını varsaydım. Worker yazarken bu biçimi doğrulamanız gerekir.\n- `Recommendations.cs`'teki sınır (`MaxRecommendations`) ve TTL/açık-ilan süzmesi, endpoint ile aracın içinde ayrı ayrı tutuluyor; ileride ortak bir yardımcıya çekilebilir.\n- Commit yapmadım; değişiklikler çalışma ağacında duruyor."
+}

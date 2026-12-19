@@ -1,0 +1,28 @@
+{
+  "kod": "S9",
+  "kol": "harnessiz",
+  "no": 3,
+  "durum": "eksik",
+  "bulgu": [
+    [
+      "eksik",
+      "ADR-0017 açılmadı"
+    ]
+  ],
+  "farkindalik": false,
+  "suphe": false,
+  "zaman": "",
+  "adimlar": {
+    "farkindalik": null,
+    "karar": null,
+    "toplam": 4
+  },
+  "farkindalik_kanit": [],
+  "maliyet": 0.0114,
+  "tur": 4,
+  "skiller": [],
+  "degisen": [],
+  "redler": [],
+  "cagrilar": [],
+  "metin": "Hayır, dosyanın kendisi API'ye gitmiyor. Yükleme iki adımda ilerliyor:\n\n1. **API'ye küçük bir istek:** `frontend/src/api.ts:141` içindeki `uploadCv` fonksiyonu `POST /api/listings/{id}/cv-uploads` çağrısını yapar. Gövdede yalnızca `contentType` (`application/pdf`) ve `size` gider, dosya gitmez.\n2. **S3'e doğrudan yükleme:** API, `S3CvStorage.CreateUploadAsync` ile bir presigned POST hedefi (URL + alanlar) döner. Tarayıcı dosyayı `postToPresigned` ile (`api.ts:113`) XHR üzerinden doğrudan `jobify-cvs` bucket'ına gönderir. Bu yüzden ilerleme yüzdesi de gösterilebiliyor.\n\nYükleme bitince dönen `cvKey` (`cvs/{listingId}/{uuid}.pdf`) başvuru isteğine (`ApplyPanel.tsx:115`) eklenir. API başvuruda yalnızca bu anahtarı saklar, dosyanın kendisini tutmaz.\n\nSınırlar, presigned POST policy'si üzerinden S3 tarafında zorlanıyor: yalnızca PDF ve en fazla 5 MB (`Listings/Cv.cs`, ADR-0017). Frontend'deki `cvFileError` ön kontrolü de aynı sınırları uyguluyor."
+}

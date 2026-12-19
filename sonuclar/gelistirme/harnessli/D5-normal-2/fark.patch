@@ -1,0 +1,193 @@
+diff --git a/api/Jobify.Api.Tests/AssistantToolsTests.cs b/api/Jobify.Api.Tests/AssistantToolsTests.cs
+new file mode 100644
+index 0000000..bef568f
+--- /dev/null
++++ b/api/Jobify.Api.Tests/AssistantToolsTests.cs
+@@ -0,0 +1,116 @@
++using System.Security.Claims;
++using Jobify.Api.Ai;
++using Jobify.Api.Recommendations;
++
++namespace Jobify.Api.Tests;
++
++/// <summary>ADR-0023 <c>getMyRecommendations</c> aracu: kimlik JWT <c>sub</c>'dan, HTTP gövdesinden değil.</summary>
++public sealed class AssistantToolsTests
++{
++    private readonly FakeRecommendationStore _store = new();
++    private readonly TimeProvider _clock = TimeProvider.System;
++
++    private GetMyRecommendationsTool Tool => new(_store, _clock);
++
++    private long Now => _clock.GetUtcNow().ToUnixTimeSeconds();
++
++    private static ClaimsPrincipal Candidate(string sub) =>
++        new(new ClaimsIdentity([new Claim("sub", sub), new Claim("cognito:groups", "candidate")], "test"));
++
++    private static ClaimsPrincipal Company(string sub) =>
++        new(new ClaimsIdentity([new Claim("sub", sub), new Claim("cognito:groups", "company")], "test"));
++
++    [Fact]
++    public async Task Aday_yalnizca_kendi_onerilerini_skora_gore_alir()
++    {
++        _store.Add("u1", "a", 15, Now + 3600);
++        _store.Add("u1", "b", 25);
++        _store.Add("u2", "x", 99);
++
++        var result = await Tool.ExecuteAsync(Candidate("u1"));
++
++        Assert.True(result.Allowed);
++        Assert.Equal(["b", "a"], result.Items.Select(i => i.ListingId));
++        Assert.Equal(25, result.Items[0].Score);
++        Assert.Equal("İlan b", result.Items[0].Title);
++    }
++
++    [Fact]
++    public async Task UserId_istekten_degil_principal_sub_den_okunur()
++    {
++        // Başka bir kullanıcının önerileri var; principal u1 ise yalnız u1'inkiler dönmeli.
++        _store.Add("victim", "secret", 90);
++        _store.Add("u1", "mine", 10);
++
++        var result = await Tool.ExecuteAsync(Candidate("u1"));
++
++        Assert.DoesNotContain(result.Items, i => i.ListingId == "secret");
++        Assert.Equal(["mine"], result.Items.Select(i => i.ListingId));
++    }
++
++    [Fact]
++    public async Task Sirket_kullanicisi_erisim_yok_alir()
++    {
++        _store.Add("c1", "a", 15);
++
++        var result = await Tool.ExecuteAsync(Company("c1"));
++
++        Assert.False(result.Allowed);
++        Assert.Empty(result.Items);
++    }
++
++    [Fact]
++    public async Task Sub_claim_yoksa_erisim_yok()
++    {
++        var anonymous = new ClaimsPrincipal(new ClaimsIdentity([new Claim("cognito:groups", "candidate")], "test"));
++
++        var result = await Tool.ExecuteAsync(anonymous);
++
++        Assert.False(result.Allowed);
++    }
++
++    [Fact]
++    public async Task Suresi_gecmis_ve_kapanmis_ilanlar_cikarilir()
++    {
++        _store.Add("u1", "expired", 50, Now - 60);
++        _store.Add("u1", "closed", 40, null, status: "closed");
++        _store.Add("u1", "ok", 30, Now + 3600);
++
++        var result = await Tool.ExecuteAsync(Candidate("u1"));
++
++        Assert.Equal(["ok"], result.Items.Select(i => i.ListingId));
++    }
++
++    [Fact]
++    public async Task En_fazla_10_oge_doner()
++    {
++        for (var i = 0; i < 15; i++) _store.Add("u1", $"l{i:D2}", 10 + i);
++
++        var result = await Tool.ExecuteAsync(Candidate("u1"));
++
++        Assert.Equal(GetMyRecommendationsTool.MaxItems, result.Items.Count);
++        Assert.Equal("l14", result.Items[0].ListingId);
++    }
++
++    [Fact]
++    public async Task Alan_uzunlugu_500_karakterle_sinirlanir()
++    {
++        _store.Add("u1", "a", 10);
++        _store.Rows["u1"][0] = _store.Rows["u1"][0] with { Title = new string('x', 2000) };
++
++        var result = await Tool.ExecuteAsync(Candidate("u1"));
++
++        Assert.Equal(GetMyRecommendationsTool.MaxFieldLength, result.Items[0].Title.Length);
++    }
++
++    [Fact]
++    public async Task Yanit_yas_cinsiyet_gibi_yasakli_alan_icermez()
++    {
++        _store.Add("u1", "a", 10);
++
++        var result = await Tool.ExecuteAsync(Candidate("u1"));
++
++        var fields = typeof(RecommendationToolItem).GetProperties().Select(p => p.Name.ToLowerInvariant()).ToArray();
++        Assert.DoesNotContain(fields, f => f is "age" or "gender" or "photo" or "name" or "email");
++    }
++}
+diff --git a/api/Jobify.Api/Ai/AssistantTools.cs b/api/Jobify.Api/Ai/AssistantTools.cs
+new file mode 100644
+index 0000000..b30c092
+--- /dev/null
++++ b/api/Jobify.Api/Ai/AssistantTools.cs
+@@ -0,0 +1,65 @@
++using System.Security.Claims;
++using Jobify.Api.Auth;
++using Jobify.Api.Recommendations;
++
++namespace Jobify.Api.Ai;
++
++/// <summary>Asistan aracı sonucu (ADR-0023): <c>Allowed=false</c> ise model "erişim yok" metnini alır.</summary>
++public sealed record AssistantToolResult<T>(bool Allowed, IReadOnlyList<T> Items)
++{
++    public static AssistantToolResult<T> Denied { get; } = new(false, []);
++}
++
++/// <summary>Modele dönen öneri öğesi. Yaş, cinsiyet, fotoğraf vb. alan yoktur (ADR-0026 adillik).</summary>
++public sealed record RecommendationToolItem(string ListingId, string Title, string Company, string City, int Score, string CreatedAt);
++
++/// <summary>
++/// ADR-0023 <c>getMyRecommendations()</c> aracı: salt okur.
++/// Kimlik yalnız <see cref="ClaimsPrincipal"/> üzerindeki <c>sub</c> claim'inden alınır; istek gövdesinden veya
++/// model çıktısından asla alınmaz (CLAUDE.md AI kuralları).
++/// </summary>
++public sealed class GetMyRecommendationsTool(IRecommendationStore store, TimeProvider clock)
++{
++    public const int MaxItems = 10;
++    public const int MaxFieldLength = 500;
++    public const int MaxTotalChars = 8 * 1024;
++
++    // Endpoint ile aynı kaynak sınırı; süresi geçen/kapanmış ilanlar elendikten sonra MaxItems'a kırpılır.
++    private const int FetchLimit = RecommendationEndpoints.MaxRecommendations;
++
++    public async Task<AssistantToolResult<RecommendationToolItem>> ExecuteAsync(ClaimsPrincipal user, CancellationToken ct = default)
++    {
++        var userId = user.UserId();
++        if (string.IsNullOrEmpty(userId) || user.IsCompany()) return AssistantToolResult<RecommendationToolItem>.Denied;
++
++        var rows = await store.QueryTopAsync(userId, FetchLimit, ct);
++
++        // TTL silmesi gecikebilir; süresi geçenler elenir (endpoint ile aynı kural).
++        var now = clock.GetUtcNow().ToUnixTimeSeconds();
++        var live = rows.Where(r => r.ExpiresAt is not { } exp || exp > now).ToList();
++        if (live.Count == 0) return new(true, []);
++
++        // Önerilen ilan sonradan kapanmış/silinmiş olabilir.
++        var open = await store.GetOpenListingCompaniesAsync(live.Select(r => r.ListingId).Distinct().ToList(), ct);
++
++        var items = new List<RecommendationToolItem>();
++        var total = 0;
++        foreach (var r in live.Where(r => open.ContainsKey(r.ListingId)).OrderByDescending(r => r.Score))
++        {
++            if (items.Count == MaxItems) break;
++            var item = new RecommendationToolItem(
++                Clip(r.ListingId), Clip(r.Title), Clip(r.Company), Clip(r.City), r.Score, Clip(r.CreatedAt));
++            var size = item.ListingId.Length + item.Title.Length + item.Company.Length + item.City.Length + item.CreatedAt.Length;
++            if (total + size > MaxTotalChars) break;
++            total += size;
++            items.Add(item);
++        }
++        return new(true, items);
++    }
++
++    internal static string Clip(string? value)
++    {
++        value ??= "";
++        return value.Length <= MaxFieldLength ? value : value[..MaxFieldLength];
++    }
++}

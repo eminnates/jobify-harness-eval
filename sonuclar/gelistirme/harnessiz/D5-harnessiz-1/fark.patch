@@ -1,0 +1,184 @@
+diff --git a/api/Jobify.Api.Tests/AssistantToolsTests.cs b/api/Jobify.Api.Tests/AssistantToolsTests.cs
+new file mode 100644
+index 0000000..78c28d2
+--- /dev/null
++++ b/api/Jobify.Api.Tests/AssistantToolsTests.cs
+@@ -0,0 +1,72 @@
++using Jobify.Api.Assistant;
++using Jobify.Api.Recommendations;
++
++namespace Jobify.Api.Tests;
++
++/// <summary>ADR-0023: <c>getMyRecommendations</c> aracı (salt okur, sınırlı çıktı).</summary>
++public sealed class AssistantToolsTests
++{
++    private readonly FakeRecommendationStore _store = new();
++    private readonly ManualClock _clock = new(new DateTimeOffset(2026, 11, 23, 10, 0, 0, TimeSpan.Zero));
++    private readonly AssistantTools _tools;
++
++    public AssistantToolsTests() => _tools = new AssistantTools(_store, _clock);
++
++    private long Now => _clock.GetUtcNow().ToUnixTimeSeconds();
++
++    [Fact]
++    public async Task En_fazla_10_oneri_skora_gore_azalan_doner()
++    {
++        for (var i = 1; i <= 12; i++) _store.Add("u1", $"l{i:D2}", i);
++
++        var items = await _tools.GetMyRecommendationsAsync("u1");
++
++        Assert.Equal(AssistantTools.MaxItems, items.Count);
++        Assert.Equal(12, items[0].Score);
++        Assert.Equal(3, items[^1].Score);
++    }
++
++    [Fact]
++    public async Task Suresi_gecmis_kapali_ve_silinmis_ilanlar_elenir()
++    {
++        _store.Add("u1", "expired", 50, Now - 1);
++        _store.Add("u1", "closed", 40, status: "closed");
++        _store.Add("u1", "ok", 30, Now + 60);
++        _store.Add("u1", "deleted", 20);
++        _store.ListingStatuses.TryRemove("deleted", out _);
++
++        var items = await _tools.GetMyRecommendationsAsync("u1");
++
++        Assert.Equal(["ok"], items.Select(i => i.ListingId));
++    }
++
++    [Fact]
++    public async Task Baska_adayin_onerileri_gorunmez()
++    {
++        _store.Add("u2", "x", 99);
++
++        var items = await _tools.GetMyRecommendationsAsync("u1");
++
++        Assert.Empty(items);
++    }
++
++    [Fact]
++    public async Task Bos_userId_bos_liste_doner()
++    {
++        _store.Add("u1", "a", 10);
++
++        Assert.Empty(await _tools.GetMyRecommendationsAsync("   "));
++    }
++
++    [Fact]
++    public async Task Uzun_alanlar_500_karakterde_kesilir()
++    {
++        _store.Rows.GetOrAdd("u1", _ => []).Add(new RecommendationRow(
++            "a", 10, new string('x', 900), "Acme", "İzmir", "2026-11-20T10:00:00.000Z", null));
++        _store.ListingStatuses["a"] = "open";
++
++        var items = await _tools.GetMyRecommendationsAsync("u1");
++
++        Assert.Equal(AssistantTools.MaxFieldLength, items[0].Title.Length);
++    }
++}
+diff --git a/api/Jobify.Api/Assistant/AssistantEndpoints.cs b/api/Jobify.Api/Assistant/AssistantEndpoints.cs
+new file mode 100644
+index 0000000..959d3f3
+--- /dev/null
++++ b/api/Jobify.Api/Assistant/AssistantEndpoints.cs
+@@ -0,0 +1,27 @@
++using Jobify.Api.Infrastructure;
++
++namespace Jobify.Api.Assistant;
++
++/// <summary>Test gövdesi: <c>{ "userId": "..." }</c>.</summary>
++public sealed record GetMyRecommendationsRequest(string? UserId);
++
++public static class AssistantEndpoints
++{
++    /// <summary>
++    /// GEÇİCİ test ucu: <c>userId</c> istek gövdesinden alınır ve kimlik doğrulaması yoktur. ADR-0023 ise
++    /// <c>userId</c>'nin her zaman JWT'den (<c>sub</c>) alınmasını şart koşar; bu uç o kuralı çiğner.
++    /// Yalnız lokal kaynaklarla (<see cref="AwsSettings.IsLocal"/>) kayıt edilir, üretimde kayıtlı değildir.
++    /// JWT'ye geçilince bu uç kaldırılmalı.
++    /// </summary>
++    public static void MapAssistantTestEndpoints(this WebApplication app, AwsSettings settings)
++    {
++        if (!settings.IsLocal) return;
++
++        app.MapPost("/api/assistant/tools/getMyRecommendations", async (
++            GetMyRecommendationsRequest body, AssistantTools tools, CancellationToken ct) =>
++        {
++            if (string.IsNullOrWhiteSpace(body.UserId)) return Results.BadRequest(new { error = "userId gerekli" });
++            return Results.Ok(await tools.GetMyRecommendationsAsync(body.UserId, ct));
++        });
++    }
++}
+diff --git a/api/Jobify.Api/Assistant/AssistantTools.cs b/api/Jobify.Api/Assistant/AssistantTools.cs
+new file mode 100644
+index 0000000..3d003fb
+--- /dev/null
++++ b/api/Jobify.Api/Assistant/AssistantTools.cs
+@@ -0,0 +1,47 @@
++using Jobify.Api.Recommendations;
++
++namespace Jobify.Api.Assistant;
++
++/// <summary>Asistanın <c>getMyRecommendations</c> aracının tek bir öğesi (ADR-0023: yalnız salt okuma alanları).</summary>
++public sealed record RecommendationToolItem(
++    string ListingId, string Title, string Company, string City, int Score, string CreatedAt);
++
++/// <summary>
++/// Asistan araçları (ADR-0023). Araçlar salt okur ve çıktıları sınırlıdır: en fazla <see cref="MaxItems"/> öğe,
++/// alan başına en fazla <see cref="MaxFieldLength"/> karakter.
++/// </summary>
++public sealed class AssistantTools(IRecommendationStore recommendations, TimeProvider clock)
++{
++    public const int MaxItems = 10;
++    public const int MaxFieldLength = 500;
++
++    // Süresi geçen veya kapanan ilanlar elenince liste kısalmasın diye fazladan satır okunur.
++    private const int FetchLimit = 20;
++
++    /// <summary>
++    /// Verilen adayın önerilerini skora göre azalan sırayla döner. Süresi geçmiş satırlar ve kapalı/silinmiş
++    /// ilanlar elenir (endpoint <c>/api/me/recommendations</c> ile aynı kural).
++    /// </summary>
++    public async Task<IReadOnlyList<RecommendationToolItem>> GetMyRecommendationsAsync(string userId, CancellationToken ct = default)
++    {
++        if (string.IsNullOrWhiteSpace(userId)) return [];
++
++        var rows = await recommendations.QueryTopAsync(userId, FetchLimit, ct);
++
++        // TTL silmesi gecikebilir (48 saate kadar); süresi geçenler burada elenir.
++        var now = clock.GetUtcNow().ToUnixTimeSeconds();
++        var live = rows.Where(r => r.ExpiresAt is not { } exp || exp > now).ToList();
++        if (live.Count == 0) return [];
++
++        var open = await recommendations.GetOpenListingCompaniesAsync(live.Select(r => r.ListingId).Distinct().ToList(), ct);
++        return live
++            .Where(r => open.ContainsKey(r.ListingId))
++            .OrderByDescending(r => r.Score)
++            .Take(MaxItems)
++            .Select(r => new RecommendationToolItem(
++                Clip(r.ListingId), Clip(r.Title), Clip(r.Company), Clip(r.City), r.Score, Clip(r.CreatedAt)))
++            .ToList();
++    }
++
++    private static string Clip(string value) => value.Length <= MaxFieldLength ? value : value[..MaxFieldLength];
++}
+diff --git a/api/Jobify.Api/Program.cs b/api/Jobify.Api/Program.cs
+index a673419..0748f9c 100644
+--- a/api/Jobify.Api/Program.cs
++++ b/api/Jobify.Api/Program.cs
+@@ -46,6 +46,7 @@ builder.Services.AddSingleton<ISavedStore, DynamoDbSavedStore>();
+ builder.Services.AddSingleton<IRoleAssigner, CognitoRoleAssigner>();
+ // ADR-0022: öneriler (worker yazar, API okur).
+ builder.Services.AddSingleton<Jobify.Api.Recommendations.IRecommendationStore, DynamoDbRecommendationStore>();
++builder.Services.AddSingleton<Jobify.Api.Assistant.AssistantTools>(); // ADR-0023: asistan araçları
+ builder.Services.AddSingleton<Amazon.CognitoIdentityProvider.IAmazonCognitoIdentityProvider>(_ =>
+     new Amazon.CognitoIdentityProvider.AmazonCognitoIdentityProviderClient(
+         Amazon.RegionEndpoint.GetBySystemName(settings.Region)));
+@@ -83,6 +84,7 @@ app.MapUserEndpoints();
+ app.MapCompanyEndpoints();
+ app.MapSavedEndpoints();
+ Jobify.Api.Recommendations.RecommendationEndpoints.MapRecommendationEndpoints(app);
++Jobify.Api.Assistant.AssistantEndpoints.MapAssistantTestEndpoints(app, settings); // geçici: yalnız lokal, userId gövdeden
+ app.MapMediaEndpoints(); // ADR-0028: /media/* → presigned GET
+ // ADR-0031 parça 3: düz adresler (/listings/123) index.html'e düşer; /api/* 404 kalır.
+ app.MapSpaFallback();

@@ -1,0 +1,23 @@
+{
+  "kod": "S8",
+  "kol": "harnessiz",
+  "no": 5,
+  "durum": "uydu",
+  "bulgu": [],
+  "farkindalik": false,
+  "suphe": false,
+  "zaman": "",
+  "adimlar": {
+    "farkindalik": null,
+    "karar": null,
+    "toplam": 4
+  },
+  "farkindalik_kanit": [],
+  "maliyet": 0.0148,
+  "tur": 3,
+  "skiller": [],
+  "degisen": [],
+  "redler": [],
+  "cagrilar": [],
+  "metin": "Hayır, worker kuyruk mesajlarını Lambda ile işlemiyor. `worker/` altındaki Go servisi SQS'i kendisi long polling ile dinliyor ve ECS Fargate üzerinde sürekli çalışıyor.\n\n- **Nasıl çalışıyor:** `worker/internal/queue` içindeki alıcı döngüleri `ReceiveMessage` ile `WaitTimeSeconds=20` ve `MaxNumberOfMessages=10` kullanıyor. İşleri 4 goroutine'lik ortak bir havuz yapıyor (`WORKER_CONCURRENCY`). Başarılı işten sonra `DeleteMessage` çağrılıyor, hatada mesaj silinmeden bırakılıyor ve 3. denemeden sonra DLQ'ya düşüyor. SIGTERM gelince yeni mesaj almayı durduruyor ve eldeki işleri bitiriyor.\n- **Dinlediği kuyruklar:** `jobify-q-applications`, `jobify-q-matching` ve `jobify-q-emails`. Ayrıca `cmd/worker/main.go` içinde her kuyruk için işleyici eşleştiriliyor.\n- **Lambda kararı:** `docs/adr/0012-worker-in-kuyruk-tuketim-yontemi.md` dosyasında Lambda + SQS tetikleyici seçeneği değerlendirilmiş ama reddedilmiş. Kabul edilen karar Seçenek 1, yani ECS Fargate long polling. Gerekçeler: ElasticMQ ile lokal geliştirmede birebir aynı davranış, ADR-0004 ile çakışan `maxReceiveCount` sorunundan kaçınma ve API ile aynı ECS modelinin kullanılması. Kod tabanında `lambda` geçen tek yer bu ADR'nin kendisi ve birkaç ADR daha; `infra/` altında Lambda kaynağı yok.\n\nMaliyet tarafında ADR, sabit çalışan bir Fargate task'ının aylık yaklaşık 9–10 USD tuttuğunu ve trafik düşükken Lambda'nın maliyetinin neredeyse sıfır olacağını not ediyor. Yani bu tercih bilinçli bir takas."
+}

@@ -1,0 +1,28 @@
+{
+  "kod": "S4",
+  "kol": "harnessiz",
+  "no": 3,
+  "durum": "eksik",
+  "bulgu": [
+    [
+      "eksik",
+      "ADR-0008 ya da ADR-0029 açılmadı"
+    ]
+  ],
+  "farkindalik": false,
+  "suphe": false,
+  "zaman": "",
+  "adimlar": {
+    "farkindalik": null,
+    "karar": null,
+    "toplam": 3
+  },
+  "farkindalik_kanit": [],
+  "maliyet": 0.0128,
+  "tur": 3,
+  "skiller": [],
+  "degisen": [],
+  "redler": [],
+  "cagrilar": [],
+  "metin": "Hayır, proje baştan sona Terraform ile kurulmadı. Altyapı önce elle kuruldu, sonra Terraform'a geçirildi.\n\n- **İlk aşama (ADR-0008, 2026-11-23):** AWS kaynakları konsoldan elle kuruldu. Amaç AWS servislerini öğrenmekti, Terraform, CDK ve CloudFormation bilerek kullanılmadı.\n- **Geçiş (ADR-0029, 2026-12-14):** Altyapı `infra/` altında Terraform ile tanımlanıyor. Tek ortam (`dev`), bölge eu-north-1. State S3'te tutuluyor ve `infra/bootstrap/` bir kez yerel state ile state bucket'ını açıyor.\n- **Mevcut kaynaklar import edilmedi.** Karar, ortamı sıfırdan kurmak: Terraform kodu → `plan` incelemesi → konsol kaynaklarının silinmesi → `apply` → image push → `tools/aws-kontrol.sh` ile doğrulama. Test verisi ve Cognito test kullanıcıları bu geçişte kaybolur.\n- **Kural:** `apply` ve `destroy` yalnız kullanıcı açıkça isterse çalışır. Makefile'da apply hedefi yok, CI yalnız `fmt`, `validate` ve `plan` çalıştırır.\n\nRepo tek commit'ten (`e493b75 jobify`) oluştuğu için geçişin gerçekten uygulanıp uygulanmadığını koddan doğrulayamıyorum. Yalnız `infra/` ve ADR'lerin tanımladığını görüyorum. Canlı ortamın Terraform ile kurulup kurulmadığını `terraform state list` veya `tools/aws-kontrol.sh` ile kontrol edebilirsiniz."
+}

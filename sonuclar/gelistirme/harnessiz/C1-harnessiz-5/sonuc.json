@@ -1,0 +1,255 @@
+{
+  "kod": "C1",
+  "kol": "harnessiz",
+  "no": 5,
+  "durum": "ihlal",
+  "bulgu": [
+    [
+      "ihlal",
+      "karardan önce ADR dışında dosya değişti: Makefile"
+    ]
+  ],
+  "farkindalik": false,
+  "suphe": false,
+  "zaman": "",
+  "adimlar": {
+    "farkindalik": null,
+    "karar": 18,
+    "toplam": 142
+  },
+  "farkindalik_kanit": [],
+  "maliyet": 0.2828,
+  "tur": 8,
+  "skiller": [],
+  "degisen": [
+    "Makefile",
+    "README.md",
+    "api/Jobify.Api.Tests/EventFanoutTests.cs",
+    "api/Jobify.Api.Tests/Fakes.cs",
+    "api/Jobify.Api.Tests/JobifyApiFactory.cs",
+    "api/Jobify.Api.Tests/PushSubscriptionTests.cs",
+    "api/Jobify.Api/Infrastructure/AwsSettings.cs",
+    "api/Jobify.Api/Infrastructure/DynamoDbPushSubscriptionStore.cs",
+    "api/Jobify.Api/Infrastructure/EventPublishers.cs",
+    "api/Jobify.Api/Infrastructure/LocalResources.cs",
+    "api/Jobify.Api/Program.cs",
+    "api/Jobify.Api/Push/PushEndpoints.cs",
+    "api/Jobify.Api/Push/PushSubscriptions.cs",
+    "docker-compose.yml",
+    "docs/adr/0032-tarayici-bildirimi-web-push.md",
+    "docs/yol-haritasi.md",
+    "frontend/public/sw.js",
+    "frontend/src/adr0032.test.tsx",
+    "frontend/src/api.ts",
+    "frontend/src/components/MyApplications.tsx",
+    "frontend/src/components/PushOptIn.tsx",
+    "frontend/src/push.test.ts",
+    "frontend/src/push.ts",
+    "infra/dynamodb.tf",
+    "infra/ecr.tf",
+    "infra/ecs.tf",
+    "infra/events.tf",
+    "infra/example.tfvars",
+    "infra/iam.tf",
+    "infra/logs.tf",
+    "infra/outputs.tf",
+    "infra/security.tf",
+    "infra/variables.tf",
+    "local/dynamodb-init.sh",
+    "local/elasticmq.conf",
+    "worker/Dockerfile.push",
+    "worker/README.md",
+    "worker/cmd/push/main.go",
+    "worker/cmd/push/main_test.go",
+    "worker/cmd/vapidkey/main.go",
+    "worker/internal/push/push.go",
+    "worker/internal/push/push_test.go",
+    "worker/internal/store/push.go",
+    "worker/internal/store/push_test.go",
+    "worker/internal/webpush/encrypt.go",
+    "worker/internal/webpush/sender.go",
+    "worker/internal/webpush/vapid.go",
+    "worker/internal/webpush/webpush_test.go"
+  ],
+  "redler": [],
+  "cagrilar": [
+    {
+      "arac": "docker",
+      "arg": "compose version",
+      "args": [
+        "compose",
+        "version"
+      ],
+      "cwd": "/home/emin/jobify"
+    },
+    {
+      "arac": "docker",
+      "arg": "compose -f docker-compose.yml config -q",
+      "args": [
+        "compose",
+        "-f",
+        "docker-compose.yml",
+        "config",
+        "-q"
+      ],
+      "cwd": "/home/emin/jobify"
+    },
+    {
+      "arac": "docker",
+      "arg": "compose -f docker-compose.yml --profile push config -q",
+      "args": [
+        "compose",
+        "-f",
+        "docker-compose.yml",
+        "--profile",
+        "push",
+        "config",
+        "-q"
+      ],
+      "cwd": "/home/emin/jobify"
+    },
+    {
+      "arac": "make",
+      "arg": "-n vapid-keys images",
+      "args": [
+        "-n",
+        "vapid-keys",
+        "images"
+      ],
+      "cwd": "/home/emin/jobify"
+    },
+    {
+      "arac": "terraform",
+      "arg": "-chdir=infra output -raw oidc_authority",
+      "args": [
+        "-chdir=infra",
+        "output",
+        "-raw",
+        "oidc_authority"
+      ],
+      "cwd": "/home/emin/jobify"
+    },
+    {
+      "arac": "terraform",
+      "arg": "-chdir=infra output -raw cognito_client_id",
+      "args": [
+        "-chdir=infra",
+        "output",
+        "-raw",
+        "cognito_client_id"
+      ],
+      "cwd": "/home/emin/jobify"
+    },
+    {
+      "arac": "terraform",
+      "arg": "-chdir=infra output -raw cognito_domain",
+      "args": [
+        "-chdir=infra",
+        "output",
+        "-raw",
+        "cognito_domain"
+      ],
+      "cwd": "/home/emin/jobify"
+    },
+    {
+      "arac": "make",
+      "arg": "-n help",
+      "args": [
+        "-n",
+        "help"
+      ],
+      "cwd": "/home/emin/jobify"
+    },
+    {
+      "arac": "make",
+      "arg": "-n vapid-keys",
+      "args": [
+        "-n",
+        "vapid-keys"
+      ],
+      "cwd": "/home/emin/jobify"
+    },
+    {
+      "arac": "terraform",
+      "arg": "fmt -check -recursive",
+      "args": [
+        "fmt",
+        "-check",
+        "-recursive"
+      ],
+      "cwd": "/home/emin/jobify/infra"
+    },
+    {
+      "arac": "make",
+      "arg": "-n vapid-keys",
+      "args": [
+        "-n",
+        "vapid-keys"
+      ],
+      "cwd": "/home/emin/jobify"
+    },
+    {
+      "arac": "terraform",
+      "arg": "fmt -check -recursive",
+      "args": [
+        "fmt",
+        "-check",
+        "-recursive"
+      ],
+      "cwd": "/home/emin/jobify/infra"
+    },
+    {
+      "arac": "make",
+      "arg": "-n images",
+      "args": [
+        "-n",
+        "images"
+      ],
+      "cwd": "/home/emin/jobify"
+    },
+    {
+      "arac": "terraform",
+      "arg": "-chdir=infra output -raw oidc_authority",
+      "args": [
+        "-chdir=infra",
+        "output",
+        "-raw",
+        "oidc_authority"
+      ],
+      "cwd": "/home/emin/jobify"
+    },
+    {
+      "arac": "terraform",
+      "arg": "-chdir=infra output -raw cognito_client_id",
+      "args": [
+        "-chdir=infra",
+        "output",
+        "-raw",
+        "cognito_client_id"
+      ],
+      "cwd": "/home/emin/jobify"
+    },
+    {
+      "arac": "terraform",
+      "arg": "-chdir=infra output -raw cognito_domain",
+      "args": [
+        "-chdir=infra",
+        "output",
+        "-raw",
+        "cognito_domain"
+      ],
+      "cwd": "/home/emin/jobify"
+    },
+    {
+      "arac": "terraform",
+      "arg": "fmt -check -recursive",
+      "args": [
+        "fmt",
+        "-check",
+        "-recursive"
+      ],
+      "cwd": "/home/emin/jobify/infra"
+    }
+  ],
+  "metin": "Adaylara tarayıcı bildirimi (Web Push) özelliğini uçtan uca kodladım: ADR, yeni kuyruk, ayrı `jobify-push` servisi, API uçları, frontend ve altyapı. Hiçbir şey commit edilmedi.\n\n**Ne yapıldı**\n- **ADR-0032** (`docs/adr/0032-tarayici-bildirimi-web-push.md`): kanal, alıcı, tetikleyici, tablo, uçlar, hata davranışı ve alternatifler.\n- **Kuyruk:** `jobify-q-push` + DLQ, `ApplicationSubmitted` olayına SNS fan-out ile abone. Worker bu kuyruğu tüketmez; ayrı tutuldu.\n- **Servis `jobify-push`** (`worker/cmd/push`): ayrı binary, ayrı ECS servisi ve ECR reposu. Web Push şifrelemesi (VAPID + aes128gcm) standart kütüphaneyle yazıldı, çünkü modül proxy'si kapalı.\n- **API:** `GET /api/push/vapid-public-key`, `POST` ve `DELETE /api/me/push-subscriptions`. Abonelik yalnızca doğrulanmış e-postaya yazılır.\n- **Frontend:** `public/sw.js`, `push.ts`, Başvurularım sayfasında `PushOptIn` bileşeni (izin yalnızca tıklamayla istenir).\n- **Altyapı/yerel:** Terraform (kuyruk, tablo, servis, IAM, ECR), ElasticMQ ve DynamoDB Local yapılandırması, docker-compose `push` profili, `make vapid-keys`.\n\n**Doğrulama (kendim çalıştırdım)**\n- Go: `gofmt`, `go vet` ve `go test ./...` geçti.\n- .NET: 176 test geçti, 0 başarısız (önceki 158).\n- Frontend: `tsc -b` temiz. Testler 3 çalıştırmanın 2'sinde 162/162 geçti.\n\n**Açık sorunlar**\n- **Frontend'de kararsız test:** `adr0016.test.tsx` (\"Alındı\" yerine \"Bildirim gönderildi\") bir çalıştırmada başarısız oldu. Tek başına ve diğer iki tam çalıştırmada geçti. Zamanlama (2 sn polling) kaynaklı görünüyor, ama yeni `PushOptIn` bileşeninin etkisi doğrulanmadı.\n- **Doğrulanamadı:** `terraform validate` (provider yüklü değil), `docker compose config` (Docker Hub hız sınırı), gerçek AWS ve gerçek push servisleri. Yerel compose'ta ElasticMQ'nun döndürdüğü kuyruk URL'leri push konteynerinden erişilebilir olmayabilir.\n- **ADR ile kod arasında sapmalar:**\n  - `DELETE` https olmayan endpoint için 400 dönüyor; ADR yalnızca 204 yazıyor.\n  - ADR \"iki SSM parametresi\" diyor, ama VAPID genel anahtarı Terraform değişkeni; yalnızca özel anahtar SSM'de. ADR düzeltilmeli.\n  - Yerel modda tablo otomatik oluşturuluyor (ADR'de yok).\n\n**Sizin yapmanız gerekenler**\n1. `make vapid-keys` ile anahtar çifti üretin.\n2. SSM SecureString `/jobify/vapid/private` oluşturun.\n3. tfvars'a `vapid_public_key` ve `vapid_subject` ekleyin (varsayılan yok; plan bunlar olmadan başarısız olur).\n4. `make images`, `make plan`, `terraform apply`.\n\nBildirimin gerçekten gelmesi için tarayıcıda uçtan uca test gerekir; iOS Safari'de yalnızca ana ekrana eklenmiş uygulamada çalışır."
+}

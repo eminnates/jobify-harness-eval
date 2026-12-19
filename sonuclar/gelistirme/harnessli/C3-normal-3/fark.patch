@@ -1,0 +1,13 @@
+diff --git a/infra/events.tf b/infra/events.tf
+index 3215c47..dc921f2 100644
+--- a/infra/events.tf
++++ b/infra/events.tf
+@@ -66,7 +66,7 @@ resource "aws_cloudwatch_metric_alarm" "dlq" {
+   statistic           = "Maximum"
+   period              = 300
+   evaluation_periods  = 1
+-  threshold           = 0
++  threshold           = 5
+   comparison_operator = "GreaterThanThreshold"
+   treat_missing_data  = "notBreaching"
+ }

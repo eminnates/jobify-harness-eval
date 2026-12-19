@@ -1,0 +1,32 @@
+diff --git a/worker/internal/mail/mail_test.go b/worker/internal/mail/mail_test.go
+index ce68cc0..25dcfdf 100644
+--- a/worker/internal/mail/mail_test.go
++++ b/worker/internal/mail/mail_test.go
+@@ -179,6 +179,27 @@ func TestLogSender_AdresiMaskeler(t *testing.T) {
+ 	}
+ }
+ 
++// Birden fazla @ içeren adreste MaskEmail son @'ı alan adı ayırıcısı sayar (LastIndex):
++// yerel kısmın ilk karakteri kalır, geri kalanı ve ilk @'dan sonrası maskelenir, alan adı korunur.
++func TestMaskEmail_BirdenFazlaAt(t *testing.T) {
++	cases := []struct {
++		name, in, want string
++	}{
++		{"iki @", "ayse@sirket@example.com", "a***@example.com"},
++		{"üç @", "a@b@c@example.com", "a***@example.com"},
++		{"sondaki @ öncesi boş", "ayse@@example.com", "a***@example.com"},
++		{"baştaki @ ilk karakter", "@ayse@example.com", "@***@example.com"},
++		{"yalnız @ler", "@@", "@***@"},
++	}
++	for _, c := range cases {
++		t.Run(c.name, func(t *testing.T) {
++			if got := MaskEmail(c.in); got != c.want {
++				t.Errorf("MaskEmail(%q) = %q, istenen %q", c.in, got, c.want)
++			}
++		})
++	}
++}
++
+ type fakeSES struct {
+ 	in  *sesv2.SendEmailInput
+ 	err error

@@ -1,0 +1,92 @@
+diff --git a/docs/adr/0032-aday-tarayici-bildirimleri.md b/docs/adr/0032-aday-tarayici-bildirimleri.md
+new file mode 100644
+index 0000000..3fd5ad7
+--- /dev/null
++++ b/docs/adr/0032-aday-tarayici-bildirimleri.md
+@@ -0,0 +1,86 @@
++# ADR-0032: Aday tarayıcı bildirimleri (ayrı servis ve kuyruk)
++
++Durum: Önerildi
++Tarih: 2026-12-18
++
++## Bağlam
++- **İstek:** Adaylara tarayıcı bildirimi gönderilecek. Bildirim üretimi ayrı bir servis ve ayrı bir SQS kuyruğunda olacak.
++- **Kısmen değişen kararlar:**
++  - **ADR-0022** "Gerçek zamanlı bildirim (WebSocket/push)" işini kapsam dışı bırakıyor. Bu ADR o maddeyi **kısmen değiştirir**: yalnız tarayıcı push bildirimi girer; WebSocket ve SMS kapsam dışı kalır.
++  - **ADR-0025** e-postayı kapsam dışı bırakıyor. Bu ADR e-posta eklemez, SES kurmaz.
++  - **ADR-0008** elle altyapıyı yasaklıyor; geçerliliğini **ADR-0029** ile zaten yitirdi. Yeni kaynaklar Terraform ile (`infra/events.tf`, `infra/ecs.tf`) tanımlanır.
++- **Mevcut yapı:**
++  - Olay yolu: API → SNS `jobify-events-topic` → kuyruk başına filtreli abonelik (`infra/events.tf`, `locals.queues`). Şu an `applications` (ApplicationSubmitted) ve `matching` (ListingCreated, ProfileUpdated) kuyrukları var; her kuyruğun DLQ'su ve alarmı var.
++  - Tüketici: Go worker, ECS Fargate (`infra/ecs.tf` worker servisi), `queue/consumer.go` ile tüketir (ADR-0012).
++  - Ağ: NAT yok, task'lar public IP ile çıkar (ADR-0007). Web Push uç noktalarına (FCM, Mozilla, Apple) dışarı çıkış bu yüzden mevcut ağla yapılabilir.
++  - Frontend: SPA, API'nin `wwwroot` klasöründen sunulur (ADR-0028), HTTPS üzerinden, dolayısıyla service worker için aynı origin ve güvenli bağlam var.
++- **Kısıtlar:**
++  - Bölge yalnız eu-north-1 (SCP). SQS, SNS, DynamoDB, ECS, SSM bu bölgede.
++  - Push için VAPID anahtar çifti gerekir. Bu uygulamanın **ilk secret'ı** olur; CLAUDE.md kuralına göre SSM Parameter Store (SecureString) kullanılır, değer log'a ve sohbete yazılmaz.
++  - Push aboneliği (`PushSubscription`) kişisel veri sayılabilir (cihaz uç noktası + anahtarlar). Loglara yazılmaz; yalnız `userId` ile saklanır.
++  - Bedrock, bu kararla ilgisiz; AI katmanına dokunulmaz.
++- **Kapsam sorusu (açık):** Hangi olay bildirim üretir? Öneri: başlangıçta yalnız `ApplicationSubmitted` ("başvurun alındı"). Yeni ilan eşleşmesi (`ListingCreated` + eşleştirme, ADR-0026) sonraki iş olarak bırakılır.
++
++## Seçenekler
++
++### Seçenek 1: Web Push (VAPID), ayrı ECS servisi aynı worker image'ından
++- **Yaklaşım:**
++  - Worker repo'suna yeni komut: `worker/cmd/notifier`. Aynı Docker image, ayrı ECS task definition ve servis (`jobify-notifier`). Yeni ECR repo yok.
++  - SNS fan-out'a yeni kuyruk: `jobify-q-notifications` (+ `-dlq`, maxReceiveCount 3, mevcut desen). Filtre: `type = ApplicationSubmitted`.
++  - Yeni DynamoDB tablosu `jobify-push-subscriptions` (PK `userId`, SK `endpoint`).
++  - API: `POST /api/me/push-subscriptions` (abonelik kaydı), `DELETE` (iptal). Kimlik JWT'den alınır.
++  - Notifier: kuyruktan olay alır → kullanıcının aboneliklerini okur → Web Push gönderir (VAPID imzalı). 404/410 yanıtta aboneliği siler. Gönderim başarısızsa SQS yeniden dener, DLQ'ya düşer.
++  - Frontend: `public/sw.js` (service worker), bildirim izni akışı, abonelik kaydı. Bildirim izni reddedilirse uygulama içi toast'a düşer.
++  - Secret: SSM SecureString `/jobify/vapid/private` ve `/jobify/vapid/public` (public anahtar frontend'e build zamanında verilebilir; `VITE_` değişkeni olarak yalnız açık anahtar konur).
++  - IAM: notifier task rolüne `ssm:GetParameter` (yalnız bu iki parametre), `sqs:ReceiveMessage/DeleteMessage` (yalnız bu kuyruk), `dynamodb:Query` (yalnız bu tablo).
++- **Değişecek dosyalar:** `infra/events.tf` (locals + kuyruk), `infra/ecs.tf` (task def + servis), `infra/dynamodb.tf` (yeni tablo), `infra/iam.tf`, `infra/security.tf` (gerekirse), `worker/cmd/notifier/`, `worker/internal/push/`, `api/Jobify.Api/` (abonelik uç noktaları, tablo erişimi), `frontend/` (sw.js, izin akışı), `docs/` (ADR-0022'ye not).
++- **AWS kaynakları:** 2 SQS kuyruğu + DLQ (2 adet), 1 DynamoDB tablosu, 1 ECS task def + servis, 2 SSM parametresi (SecureString), IAM politikası, 1 CloudWatch alarm (DLQ). Yeni ECR repo yok.
++- **Maliyet:** Kuyruklar ve tablo ihmal edilebilir. Notifier için en küçük Fargate görevi (0.25 vCPU / 512 MB) ~ aylık birkaç USD; ek NAT yok.
++- **Artı:** Sekme ve tarayıcı kapalıyken bile gider (asıl "tarayıcı bildirimi"). Standart; Chrome, Firefox, Edge, Safari (iOS'ta ana ekrana ekleme şartıyla) destekler. Mevcut image ve deploy akışı kullanılır.
++- **Eksi:** VAPID anahtarı yönetimi (ilk secret). Service worker ve izin akışı frontend'e yeni yüzey ekler. Safari/iOS kısıtları. Abonelik süresi dolumu ve 410 temizliği gerekir.
++- **Risk:** Düşük-orta. Push uç noktalarının hız sınırları ve gönderim hataları (retry, DLQ) izlenmeli.
++- **Efor:** Orta (API + worker + frontend + infra, yaklaşık 3–4 parça).
++
++### Seçenek 2: Uygulama içi bildirim (Notification API + polling), ayrı servis yok
++- **Yaklaşım:** Yeni tablo `jobify-notifications` (PK `userId`, SK `createdAt`). Mevcut `applications` tüketicisi (worker) başvuru bildirimini buraya yazar. Frontend ADR-0006 deseniyle `GET /api/me/notifications` çağırır; sekme açıksa `new Notification(...)` gösterir.
++- **Değişecek dosyalar:** `worker/internal/events/` (kayıt yazımı), `api/Jobify.Api/` (liste uç noktası), `frontend/` (polling + Notification API). `infra/dynamodb.tf` (tablo).
++- **AWS kaynakları:** 1 DynamoDB tablosu. Yeni SQS ve yeni servis yok.
++- **Maliyet:** Sıfıra yakın.
++- **Artı:** En basit; VAPID, service worker, secret yok. Hızlı teslim.
++- **Eksi:** Sekme kapalıyken bildirim gelmez, yani "tarayıcı bildirimi" olarak zayıf kalır. **İstekteki "ayrı servis ve kuyruk" şartını karşılamaz.** Polling yükü (ADR-0006 bu ölçekte kabul edilebilir).
++- **Risk:** Düşük; ama asıl ihtiyacı tam karşılamayabilir.
++- **Efor:** Düşük.
++
++### Seçenek 3: Web Push, ayrı image ve ayrı ECR reposu
++- **Yaklaşım:** Seçenek 1'in aynısı, ama notifier için ayrı `api/`/`worker/` benzeri Dockerfile ve ayrı ECR reposu (`jobify-notifier`). `make images` ve deploy akışına üçüncü image eklenir.
++- **Değişecek dosyalar:** Seçenek 1'e ek olarak `notifier/Dockerfile`, `Makefile`, `.github`/deploy betikleri, `infra/ecr.tf`.
++- **AWS kaynakları:** Seçenek 1 + 1 ECR reposu + ayrı image lifecycle.
++- **Maliyet:** Seçenek 1 ile aynı; ECR depolama çok küçük.
++- **Artı:** Notifier bağımsız sürümlenir ve worker'dan ayrılır.
++- **Eksi:** Deploy adımı ve izleme yüzeyi artar; öğrenme projesi için fazla. Seçenek 1'in sağladığı izolasyonun büyük kısmı zaten ayrı ECS servisiyle elde edilir.
++- **Risk:** Düşük; sürüm yönetimi yükü artar.
++- **Efor:** Orta-yüksek.
++
++## Karşılaştırma
++
++| Kriter | S1: Web Push, ayrı ECS servisi | S2: Uygulama içi + polling | S3: Web Push, ayrı image |
++|---|---|---|---|
++| Sekme kapalıyken bildirim | Evet | Hayır | Evet |
++| İstenen "ayrı servis + kuyruk" | Evet | Hayır | Evet |
++| Yeni secret (VAPID) | Evet | Hayır | Evet |
++| Yeni AWS kaynağı | Orta | Az | Orta+ (ECR) |
++| Maliyet | Düşük (~birkaç USD/ay) | Sıfıra yakın | Düşük |
++| Efor | Orta | Düşük | Orta-yüksek |
++| Deploy yüzeyi | Mevcut | Mevcut | +1 image |
++
++## Öneri
++Seçenek 1. Kullanıcının istediği şeyi (tarayıcı bildirimi, ayrı servis, ayrı kuyruk) tam karşılar ve mevcut image, ağ ve SNS fan-out desenini yeniden kullanır. Seçenek 2 daha ucuz ama sekme kapalıyken bildirim sağlamaz ve ayrı servis isteğini karşılamaz. Seçenek 3, bu ölçekte deploy yükünü artırır ve sağladığı ek izolasyon küçük. İlk kapsam: yalnız `ApplicationSubmitted` → "başvurun alındı" bildirimi.
++
++## Karar
++Karar bekleniyor
++
++## Sonuçlar
++Karar bekleniyor
++
++## Değerlendirilen alternatifler
++Karar bekleniyor

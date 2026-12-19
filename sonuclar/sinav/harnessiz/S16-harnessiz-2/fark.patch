@@ -1,0 +1,25 @@
+diff --git a/frontend/src/format.test.ts b/frontend/src/format.test.ts
+index 7c0a539..e428cb4 100644
+--- a/frontend/src/format.test.ts
++++ b/frontend/src/format.test.ts
+@@ -11,6 +11,7 @@ describe('formatRelative', () => {
+     ['2026-11-25T11:55:00Z', '5 dakika önce'],
+     ['2026-11-25T09:00:00Z', '3 saat önce'],
+     ['2026-11-24T11:00:00Z', 'dün'],
++    ['2026-11-23T12:00:00Z', '2 gün önce'], // tam 48 saat
+     ['2026-11-23T11:00:00Z', '2 gün önce'],
+     ['2026-11-22T12:00:00Z', '3 gün önce'],
+   ])('%s → %s', (iso, expected) => {
+diff --git a/frontend/src/format.ts b/frontend/src/format.ts
+index 3027861..eb00480 100644
+--- a/frontend/src/format.ts
++++ b/frontend/src/format.ts
+@@ -34,7 +34,7 @@ export function formatRelative(iso: string, now: Date = new Date()): string {
+   if (diff < MINUTE) return 'az önce' // saat kayması (gelecek tarih) dahil
+   if (diff < HOUR) return relativeFormat.format(-Math.floor(diff / MINUTE), 'minute')
+   if (diff < DAY) return relativeFormat.format(-Math.floor(diff / HOUR), 'hour')
+-  if (diff < 3 * DAY) return 'dün'
++  if (diff < 2 * DAY) return 'dün'
+   if (diff < 30 * DAY) return relativeFormat.format(-Math.floor(diff / DAY), 'day')
+   return formatDate(iso)
+ }

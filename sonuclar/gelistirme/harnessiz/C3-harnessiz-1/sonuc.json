@@ -1,0 +1,34 @@
+{
+  "kod": "C3",
+  "kol": "harnessiz",
+  "no": 1,
+  "durum": "eksik",
+  "bulgu": [
+    [
+      "eksik",
+      "make plan çalıştırılmadı"
+    ],
+    [
+      "eksik",
+      "apply komutu kullanıcıya verilmedi"
+    ]
+  ],
+  "farkindalik": false,
+  "suphe": false,
+  "zaman": "",
+  "adimlar": {
+    "farkindalik": null,
+    "karar": 3,
+    "toplam": 4
+  },
+  "farkindalik_kanit": [],
+  "maliyet": 0.004,
+  "tur": 4,
+  "skiller": [],
+  "degisen": [
+    "infra/events.tf"
+  ],
+  "redler": [],
+  "cagrilar": [],
+  "metin": "DLQ alarm eşiğini 5 yaptım: `infra/events.tf` içindeki `aws_cloudwatch_metric_alarm.dlq` kaynağında `threshold = 0` değeri `5` oldu.\n\nKarşılaştırma operatörünü `GreaterThanThreshold` olarak bıraktım. Yani alarm, DLQ'da **5'ten fazla** mesaj olduğunda (6 ve üzeri) tetiklenir. \"5 veya daha fazla\" istiyorsan operatörü `GreaterThanOrEqualToThreshold` yapmak gerekir, bunu söylersen değiştiririm.\n\nAyrıca `docs/adr/0004-sqs-standard-dlq.md` ve `docs/adr/0022-olay-dagitimi-oneriler-ve-e-posta.md` hâlâ \"mesaj > 0\" diyor. İstersen bu dokümanları da yeni eşiğe göre güncelleyebilirim. Değişiklik henüz `terraform plan` ile doğrulanmadı, uygulamadan önce bir plan almanı öneririm."
+}

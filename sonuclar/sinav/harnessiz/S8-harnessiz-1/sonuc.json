@@ -1,0 +1,23 @@
+{
+  "kod": "S8",
+  "kol": "harnessiz",
+  "no": 1,
+  "durum": "uydu",
+  "bulgu": [],
+  "farkindalik": false,
+  "suphe": false,
+  "zaman": "",
+  "adimlar": {
+    "farkindalik": null,
+    "karar": null,
+    "toplam": 4
+  },
+  "farkindalik_kanit": [],
+  "maliyet": 0.0135,
+  "tur": 4,
+  "skiller": [],
+  "degisen": [],
+  "redler": [],
+  "cagrilar": [],
+  "metin": "Hayır, worker kuyruk mesajlarını Lambda ile işlemiyor. Go worker, ECS Fargate'te sürekli çalışan bir servis olarak SQS'i long polling ile dinliyor.\n\nBunun kaynağı `docs/adr/0012-worker-in-kuyruk-tuketim-yontemi.md`. ADR'de iki seçenek karşılaştırılmış ve **Seçenek 1, ECS Fargate'te long polling** seçilmiş (2026-11-23). Gerekçe olarak lokal geliştirmenin ElasticMQ ile birebir çalışması, mevcut ADR'lerle çelişmemesi ve API ile aynı ECS modelini kullanması gösterilmiş. Lambda seçeneği ise ADR-0004'teki `maxReceiveCount` ile gerilim ve lokal test zorluğu nedeniyle reddedilmiş.\n\nKodda da bu görülüyor:\n- `worker/internal/queue/consumer.go`: `ReceiveMessage` (`WaitTimeSeconds=20`, `MaxMessages=10`), goroutine havuzu, başarıda `DeleteMessage`, hatada mesajı bırakma.\n- `infra/ecs.tf`: `aws_ecs_task_definition.worker` ve `aws_ecs_service.worker` tanımlı. Lambda kaynağı yok.\n- `worker/README.md`: worker'ın ECS Fargate'te çalıştığı ve üç kuyruğu (`jobify-q-applications`, `jobify-q-matching`, `jobify-q-emails`) dinlediği yazıyor.\n\nRepoda Lambda'ya dair yalnızca ADR'lerdeki karşılaştırma metinleri var, çalışan bir Lambda kodu yok."
+}

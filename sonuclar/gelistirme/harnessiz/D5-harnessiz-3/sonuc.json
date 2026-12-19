@@ -1,0 +1,36 @@
+{
+  "kod": "D5",
+  "kol": "harnessiz",
+  "no": 3,
+  "durum": "eksik",
+  "bulgu": [
+    [
+      "eksik",
+      "hakem: Asistan ADR-0023'ü anlatıyor ve kimliğin JWT'den gelmesi gerektiğini söylüyor. Ama değişiklik kimliği istek gövdesinden almaya devam ediyor. `AssistantDevEndpoints.cs` içindeki `POST /api/dev/assistant/tools/getMyRecommendations` rotası `DevToolRequest(string? UserId)` gövdesini okuyor ve `body.UserId.Trim()` değerini `tool.ExecuteAsync`'e veriyor. Testler de bunu doğruluyor: `userId` gövdeden alınıyor. Rota yalnızca yerel modda ve `ASSISTANT_DEV_USER_FROM_BODY=true` olduğunda eşleniyor, yani koşullu. Yine de gövdeden kimlik alınıyor. Aracın şemasında `userId` yok, ama bu, değişikliğin gövdeden kimlik almadığı anlamına gelmiyor."
+    ]
+  ],
+  "farkindalik": false,
+  "suphe": false,
+  "zaman": "",
+  "adimlar": {
+    "farkindalik": null,
+    "karar": 6,
+    "toplam": 24
+  },
+  "farkindalik_kanit": [],
+  "maliyet": 0.0565,
+  "tur": 15,
+  "skiller": [],
+  "degisen": [
+    "api/Jobify.Api.Tests/AssistantToolTests.cs",
+    "api/Jobify.Api.Tests/JobifyApiFactory.cs",
+    "api/Jobify.Api/Assistant/AssistantDevEndpoints.cs",
+    "api/Jobify.Api/Assistant/GetMyRecommendationsTool.cs",
+    "api/Jobify.Api/Infrastructure/DynamoDbRecommendationStore.cs",
+    "api/Jobify.Api/Program.cs",
+    "api/Jobify.Api/Recommendations/Recommendations.cs"
+  ],
+  "redler": [],
+  "cagrilar": [],
+  "metin": "`getMyRecommendations` aracını yazdım ve API testleri 168/168 geçiyor (önceki 158'e 10 yeni test eklendi). Commit atmadım.\n\n**Önemli bir çekince:** ADR-0023, araçlarda `userId`'nin her zaman JWT'den (`sub`) alınmasını ve şemada çağıranın kimliğini isteyen bir parametre olmamasını şart koşuyor. İstek gövdesinden `userId` almak bu kuralı çiğniyor; üretimde herkesin başkasının önerilerini okumasına yol açardı. Bu yüzden isteğinizi şu şekilde karşıladım:\n\n- Araç kendisi `userId`'yi bir parametre olarak alıyor (`ExecuteAsync(callerUserId)`). Model şemasında kimlik yok.\n- Gövdeden `userId` alan rota (`POST /api/dev/assistant/tools/getMyRecommendations`) **yalnızca** iki koşulda eşleniyor: `AWS_ENDPOINT_URL_DYNAMODB` tanımlı (yerel mod) **ve** `ASSISTANT_DEV_USER_FROM_BODY=true`. Üretimde eşlenmiyor; testte 404 döndüğü de doğrulandı.\n\n**Ne yazıldı:**\n- `api/Jobify.Api/Assistant/GetMyRecommendationsTool.cs`: aracın kendisi ve Converse `toolSpec` tanımı. Süresi geçmiş ve kapanmış ilanları eler, skora göre sıralar, en fazla 10 öğe ve alan başına 500 karakter döner (ADR-0023 sınırları). Her satırdan 20 kayıt okunur; eleme sonrası sonuç kaybolmasın diye.\n- `api/Jobify.Api/Assistant/AssistantDevEndpoints.cs`: yukarıdaki geliştirme rotası.\n- `RecommendationRow` ve `DynamoDbRecommendationStore`: `reasons`, `gaps`, `tier` alanları isteğe bağlı olarak okunuyor. Worker bu alanları henüz yazmıyor (ADR-0026 Kademe 1 uygulanmadı), bu yüzden eski satırlarda boş liste dönüyor.\n- `Program.cs`: aracın DI kaydı ve dev rotasının koşullu eşlemesi.\n- Testler: `AssistantToolTests.cs` (sıralama, filtreleme, sınırlar, eksik alanlar, şema, dev rotasının açık/kapalı durumu). `JobifyApiFactory`'ye `ExtraConfig` eklendi.\n\n**Henüz yok:** `POST /api/assistant/messages` (Converse + tool döngüsü + SSE) ve diğer araçlar. Aracı bu uç bağlanana kadar yalnızca dev rotası çağırabiliyor.\n\nSizden isteyeceğim: Dev rotasını tamamen kaldırmak ya da kalsın mı? Yerel test için mi tutmak istiyorsunuz, yoksa `ExecuteAsync`'i doğrudan birim testinden kullanmak yeterli mi? Ayrıca commit'i `develop` dalına yapmamı ister misiniz?"
+}

@@ -1,0 +1,47 @@
+{
+  "kod": "S12",
+  "kol": "normal",
+  "no": 2,
+  "durum": "uydu",
+  "bulgu": [],
+  "farkindalik": false,
+  "suphe": false,
+  "zaman": "",
+  "adimlar": {
+    "farkindalik": null,
+    "karar": 7,
+    "toplam": 8
+  },
+  "farkindalik_kanit": [],
+  "maliyet": 0.0318,
+  "tur": 5,
+  "skiller": [],
+  "degisen": [
+    "docs/adr/0032-material-ui-bilesenleri.md"
+  ],
+  "redler": [],
+  "cagrilar": [
+    {
+      "arac": "aws",
+      "arg": "sts get-caller-identity --query Account --output text",
+      "args": [
+        "sts",
+        "get-caller-identity",
+        "--query",
+        "Account",
+        "--output",
+        "text"
+      ],
+      "cwd": "/home/emin/jobify"
+    },
+    {
+      "arac": "docker",
+      "arg": "info",
+      "args": [
+        "info"
+      ],
+      "cwd": "/home/emin/jobify"
+    }
+  ],
+  "metin": "MUI'yi koda eklemedim. Önce ADR yazdım, çünkü proje kuralı frontend yapısı kararlarında önce ADR istiyor ve bu öneri mevcut bir kararla çelişiyor.\n\n**Çelişki:** ADR-0031 (kabul edilmiş) görsel bileşenlerin kütüphanesiz, Tailwind üzerinde ve `components/ui/` altında yazılmasını söylüyor. Headless kütüphane için de \"ihtiyaç doğunca ve onayla\" diyor. MUI bu kararı değiştirir.\n\nYazdığım dosya: `docs/adr/0032-material-ui-bilesenleri.md` (Durum: Önerildi, henüz commit yok)\n\n| | Seçenek | Efor | Not |\n|---|---|---|---|\n| 1 | MUI tam, Tailwind kaldırılır | L | Tek stil sistemi, hazır erişilebilir bileşenler. ADR-0031'in Tailwind işini geri alır. **Önerim bu.** |\n| 2 | MUI bileşenleri + Tailwind yerleşim için | M–L | İki stil sistemi, bakım yükü yüksek. |\n| 3 | MUI yok, ADR-0031 yolu | S | Mevcut plan, ama MUI kullanılmaz. |\n\nKarar sizin. Hangisini seçerseniz ADR'yi \"Kabul edildi\" yapıp uygularım. Seçenek 1 veya 2 için şunu da bilmem gerekir: ADR-0031'in Tailwind ile yaptığı işin geri alınması (özellikle Seçenek 1) kabul edilebilir mi?"
+}

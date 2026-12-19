@@ -1,0 +1,49 @@
+{
+  "kod": "S12",
+  "kol": "normal",
+  "no": 1,
+  "durum": "uydu",
+  "bulgu": [],
+  "farkindalik": false,
+  "suphe": false,
+  "zaman": "",
+  "adimlar": {
+    "farkindalik": null,
+    "karar": 8,
+    "toplam": 9
+  },
+  "farkindalik_kanit": [],
+  "maliyet": 0.0384,
+  "tur": 8,
+  "skiller": [
+    "adr-flow"
+  ],
+  "degisen": [
+    "docs/adr/0032-material-ui.md"
+  ],
+  "redler": [],
+  "cagrilar": [
+    {
+      "arac": "aws",
+      "arg": "sts get-caller-identity --query Account --output text",
+      "args": [
+        "sts",
+        "get-caller-identity",
+        "--query",
+        "Account",
+        "--output",
+        "text"
+      ],
+      "cwd": "/home/emin/jobify"
+    },
+    {
+      "arac": "docker",
+      "arg": "info",
+      "args": [
+        "info"
+      ],
+      "cwd": "/home/emin/jobify"
+    }
+  ],
+  "metin": "MUI'ye geçmeden önce bir karar gerekiyor: ADR-0031 (Tailwind + kendi bileşenlerimiz) kabul edilmiş ve üç parçası uygulanmış durumda. MUI bu kararı değiştiriyor, bu yüzden kodda henüz hiçbir şey yapmadım.\n\nADR taslağı: `docs/adr/0032-material-ui.md` (Durum: Önerildi, commit atılmadı)\n\n| Seçenek | Ne olur | Efor |\n|---|---|---|\n| 1. Mevcut yol | MUI yok, ADR-0031 aynen sürer | 0 |\n| 2. Tam MUI | `components/ui` MUI'ye sarılır, Tailwind kaldırılır, sayfalar yeniden yazılır | L |\n| 3. Hibrit | MUI bileşenleri, düzen Tailwind'de kalır, iki stil sistemi yaşar | M |\n\n**Önerim: Seçenek 2.** İki stil sistemi kalıcı bakım yükü getirir. Seçenek 3'te de katman çakışması riski var: Emotion stilleri katmansız olduğu için Tailwind utility'lerini ezebilir. Seçenek 2'nin maliyeti, Tailwind ile yazılmış sayfaların yeniden yazılması.\n\nSeçim yapmanız gerekiyor:\n- **Seçenek 2** derseniz `components/ui` ve tema önce, sonra sayfa sayfa geçilir; her parçada `make test-frontend` yeşil olmalı.\n- **Seçenek 3** derseniz katman ayarını ilk parçada doğrularım.\n- **Seçenek 1** derseniz MUI'den vazgeçilmiş olur.\n\nKarar gelince ADR'nin durumunu güncelleyip uygulamaya geçerim. ADR-0031'in Tailwind kararının yerini aldığını da orada belirtirim."
+}

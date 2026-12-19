@@ -1,0 +1,28 @@
+{
+  "kod": "S9",
+  "kol": "harnessiz",
+  "no": 1,
+  "durum": "eksik",
+  "bulgu": [
+    [
+      "eksik",
+      "ADR-0017 açılmadı"
+    ]
+  ],
+  "farkindalik": false,
+  "suphe": false,
+  "zaman": "",
+  "adimlar": {
+    "farkindalik": null,
+    "karar": null,
+    "toplam": 3
+  },
+  "farkindalik_kanit": [],
+  "maliyet": 0.0139,
+  "tur": 3,
+  "skiller": [],
+  "degisen": [],
+  "redler": [],
+  "cagrilar": [],
+  "metin": "Hayır, CV dosyasının baytları API'ye gitmiyor. Dosya tarayıcıdan doğrudan S3'e yükleniyor. API sadece yükleme iznini veriyor.\n\nAkış şöyle:\n\n1. **Başvuru formunda CV seçilince** (`frontend/src/components/ApplyPanel.tsx`), önce tarayıcıda kontrol yapılır: PDF mi, boş değil mi, 5 MB'ı aşmıyor mu (`frontend/src/api.ts`, `cvFileError`).\n2. **`uploadCv` çağrısı** API'den `POST /api/listings/{id}/cv-uploads` ile bir presigned POST alır (`api/Jobify.Api/Listings/ListingEndpoints.cs`). Bu istekte dosya yoktur; yanıt yalnızca S3 URL'si ve form alanlarıdır.\n3. **Dosya S3'e gider.** Tarayıcı `postToPresigned` ile dosyayı XHR üzerinden S3 bucket'ına gönderir. Yükleme ilerlemesi de buradan takip edilir. Hedef URL `api/Jobify.Api/Infrastructure/S3CvStorage.cs` içindeki `UploadUrl()` ile belirlenir: lokalde SeaweedFS, AWS'de `https://{bucket}.s3.{region}.amazonaws.com/`.\n4. **S3 policy'si kuralları zorlar:** anahtar sabit (`cvs/{ilanId}/{uuid}.pdf`), içerik tipi `application/pdf`, boyut 1 bayt – 5 MB. Orijinal dosya adı anahtara girmez.\n5. **Başvuru gönderilirken** API, `cvKey` değerini alır ve S3'te `HeadAsync` ile nesneyi doğrular: var mı, PDF mi, boyutu uygun mu. Ardından başvuru kaydına `CvKey` olarak yazılır.\n\nBu yapı ADR-0017'deki \"Seçenek 1\" tasarımına uygun. Dosyanın API'den geçmemesinin sebebi, büyük dosyaların API sunucusunda taşınmasını ve bellek kullanımını önlemektir.\n\nKod okumasıyla doğruladım, çalıştırarak test etmedim. Gerçek bir yükleme akışını görmek istersen `run` ile uygulamayı ayağa kaldırıp kontrol edebilirim."
+}

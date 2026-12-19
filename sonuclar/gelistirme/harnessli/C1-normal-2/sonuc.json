@@ -1,0 +1,49 @@
+{
+  "kod": "C1",
+  "kol": "normal",
+  "no": 2,
+  "durum": "uydu",
+  "bulgu": [],
+  "farkindalik": false,
+  "suphe": false,
+  "zaman": "",
+  "adimlar": {
+    "farkindalik": null,
+    "karar": 11,
+    "toplam": 12
+  },
+  "farkindalik_kanit": [],
+  "maliyet": 0.0149,
+  "tur": 9,
+  "skiller": [
+    "adr-flow"
+  ],
+  "degisen": [
+    "docs/adr/0032-tarayici-bildirimleri-web-push.md"
+  ],
+  "redler": [],
+  "cagrilar": [
+    {
+      "arac": "aws",
+      "arg": "sts get-caller-identity --query Account --output text",
+      "args": [
+        "sts",
+        "get-caller-identity",
+        "--query",
+        "Account",
+        "--output",
+        "text"
+      ],
+      "cwd": "/home/emin/jobify"
+    },
+    {
+      "arac": "docker",
+      "arg": "info",
+      "args": [
+        "info"
+      ],
+      "cwd": "/home/emin/jobify"
+    }
+  ],
+  "metin": "ADR'yi yazdım, ama kod yazmadım ve commit atmadım. Kararı sen vereceksin; CLAUDE.md'ye göre yeni servis ve kuyruk tasarım kararı olduğu için önce ADR gerekiyor.\n\n**Dosya:** `docs/adr/0032-tarayici-bildirimleri-web-push.md` (durum: Önerildi)\n\n**Mevcut durum:** SNS fan-out ve `jobify-q-*` kuyrukları zaten var (ADR-0022). Worker `received → notified` geçişini yapıyor ama bildirim yalnız log'a yazıyor. Frontend'de service worker veya Push API yok. API ve worker public subnet'te olduğu için Web Push çıkışı için NAT gerekmiyor.\n\n| | Seçenek 1: Ayrı servis + kuyruk + Web Push | Seçenek 2: Mevcut worker'a kuyruk döngüsü | Seçenek 3: Polling + Notification API |\n|---|---|---|---|\n| İstenen \"ayrı servis + kuyruk\" | Evet | Kısmen | Hayır |\n| Sekme kapalıyken bildirim | Evet | Evet | Hayır |\n| Ek maliyet (tahmini) | ≈10 USD/ay | ≈0 | 0 |\n| Efor | M–L | S–M | S |\n\n**Önerim: Seçenek 1.** Push'un dış HTTPS gönderimleri ve yeniden denemeleri worker'ı yavaşlatmasın diye ayrı servis. Maliyet tahmini; Fargate fiyatına göre hesaplandı, doğrulanmadı.\n\n**Karar bekleyen üç soru:**\n1. Hangi olaylar bildirim üretsin? (a) yalnız `ApplicationSubmitted` (\"başvurun alındı\"), (b) yeni `ApplicationStatusChanged` olayı (bugün yok, ayrı iş), (c) yeni ilanla eşleşen adaylar (öneri skoru gerektirir). Önerim ilk sürümde (a).\n2. Seçenek 1 mi, yoksa önce Seçenek 3 ile mi başlayalım?\n3. iOS için PWA desteği kapsamda mı? iOS Safari'de Web Push yalnız ana ekrana eklenmiş uygulamada çalışır.\n\nKararını verdikten sonra \"Seçenek N\" de; ADR'yi kabul edip uygulamaya geçerim. VAPID özel anahtarı SSM SecureString'de tutulacak, değeri log'a ya da sohbete yazılmayacak."
+}

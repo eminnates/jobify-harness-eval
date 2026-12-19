@@ -1,0 +1,168 @@
+EXPECTED_TAG="{ETIKET}" bash tools/aws-kontrol.sh
+
+== Kimlik ve bölge ==
+  ✓ Profil 'jobify' doğru hesapta (123456789012)
+
+== DynamoDB ==
+  ✓ jobify-listings ACTIVE, on-demand
+  ✓   jobify-listings → GSI by-status-date
+  ✓   jobify-listings → GSI by-owner
+  ✓ jobify-applications ACTIVE, on-demand
+  ✓   jobify-applications → GSI by-applicant
+  ✓ jobify-users ACTIVE, on-demand
+  ✓   jobify-users → GSI by-city
+  ✓ jobify-companies ACTIVE, on-demand
+  ✓   jobify-companies → GSI by-owner
+  ✓ jobify-saved ACTIVE, on-demand
+  ✓ jobify-recommendations ACTIVE, on-demand
+  ✓   jobify-recommendations → LSI by-score
+  ✓   jobify-recommendations → TTL expiresAt
+
+== S3 ==
+  ✓ jobify-cvs-123456789012: Block Public Access (4/4)
+  ✓   şifreleme SSE-S3
+  ✓   policy: yalnız HTTPS
+  ✓   lifecycle: cvs-60-gun
+  ✓   lifecycle: multipart-temizle
+    CORS origin'leri: https://jobify.eminates.tr
+  ✓ jobify-media-123456789012: Block Public Access (4/4)
+  ✓   şifreleme SSE-S3
+  ✓   policy: yalnız HTTPS
+  ✓   lifecycle: multipart-temizle
+    CORS origin'leri: https://jobify.eminates.tr
+
+== Cognito ==
+  ✓ User pool: eu-north-1_Qx7mZt4Lp
+  ✓ App client jobify-web (3k9v1c7d2n5q8r4t6w0y1b2f3h): yalnız refresh akışı
+  ✓   OAuth: authorization code
+  ✓   scope: email openid
+  ✓   client secret yok (SPA)
+    callback: https://jobify.eminates.tr/
+  ✓ MFA kapalı
+  ✓ Grup: company
+  ✓ Domain: https://jobify-123456789012.auth.eu-north-1.amazoncognito.com
+  ✓ Managed login sayfası açılıyor
+  ✓ OIDC discovery ucu erişilebilir
+
+== SQS ==
+  ✓ jobify-q-applications var
+  ✓   visibility 60 sn
+  ✓   long polling 20 sn
+  ✓   DLQ → jobify-q-applications-dlq, maxReceiveCount 3
+  ✓   kuyruk policy'si SNS konusuna izin veriyor
+    bekleyen mesaj: 0
+  ✓   jobify-q-applications-dlq boş
+  ✓ jobify-q-matching var
+  ✓   visibility 60 sn
+  ✓   long polling 20 sn
+  ✓   DLQ → jobify-q-matching-dlq, maxReceiveCount 3
+  ✓   kuyruk policy'si SNS konusuna izin veriyor
+    bekleyen mesaj: 0
+  ✓   jobify-q-matching-dlq boş
+  ✓ jobify-q-emails var
+  ✓   visibility 60 sn
+  ✓   long polling 20 sn
+  ✓   DLQ → jobify-q-emails-dlq, maxReceiveCount 3
+  ✓   kuyruk policy'si SNS konusuna izin veriyor
+    bekleyen mesaj: 0
+  ✓   jobify-q-emails-dlq boş
+
+== SNS ==
+  ✓ Konu: jobify-events-topic
+  ✓ jobify-q-applications: raw delivery + attribute filtresi
+  ✓   filtre: ApplicationSubmitted
+  ✓ jobify-q-matching: raw delivery + attribute filtresi
+  ✓   filtre: ListingCreated
+  ✓   filtre: ProfileUpdated
+  ✓ jobify-q-emails: raw delivery + attribute filtresi
+  ✓   filtre: ApplicationSubmitted
+
+== Ağ ==
+  ✓ jobify-public-a: otomatik public IP
+  ✓ jobify-public-b: otomatik public IP
+  ✓ jobify-alb-sg: 80 internete açık
+  ✓ jobify-alb-sg: 443 internete açık
+  ✓ jobify-api-sg: 3100 yalnız ALB'den
+  ✓ jobify-api-sg: internete açık kural yok
+  ✓ jobify-worker-sg: gelen kural yok
+
+== IAM (simülatör, aws:RequestedRegion=eu-north-1) ==
+  ✓ jobify-api-task-role → dynamodb:Query (by-owner)
+  ✓ jobify-api-task-role → dynamodb:UpdateItem (jobify-listings)
+  ✓ jobify-api-task-role → dynamodb:Query (by-applicant)
+  ✓ jobify-api-task-role → dynamodb:UpdateItem (jobify-users)
+  ✓ jobify-api-task-role → dynamodb:Query (by-owner)
+  ✓ jobify-api-task-role → dynamodb:PutItem (jobify-saved)
+  ✓ jobify-api-task-role → dynamodb:Query (by-score)
+  ✓ jobify-api-task-role → sns:Publish (arn:aws:sns:eu-north-1:123456789012:jobify-events-topic)
+  ✓ jobify-api-task-role → s3:PutObject (x.pdf)
+  ✓ jobify-api-task-role → s3:PutObject (x.png)
+  ✓ jobify-api-task-role → cognito-idp:AdminAddUserToGroup (eu-north-1_Qx7mZt4Lp)
+  ✓ jobify-api-task-role ⊘ sqs:ReceiveMessage (arn:aws:sqs:eu-north-1:123456789012:jobify-q-matching) engelli (beklenen)
+  ✓ jobify-api-task-role ⊘ s3:PutObject (x.png) engelli (beklenen)
+  ✓ jobify-api-task-role ⊘ dynamodb:DeleteTable (jobify-listings) engelli (beklenen)
+  ✓ jobify-worker-task-role → sqs:GetQueueUrl (arn:aws:sqs:eu-north-1:123456789012:jobify-q-matching)
+  ✓ jobify-worker-task-role → sqs:ReceiveMessage (arn:aws:sqs:eu-north-1:123456789012:jobify-q-applications)
+  ✓ jobify-worker-task-role → dynamodb:Query (by-city)
+  ✓ jobify-worker-task-role → dynamodb:Query (by-owner)
+  ✓ jobify-worker-task-role → dynamodb:BatchWriteItem (jobify-recommendations)
+  ✓ jobify-worker-task-role → dynamodb:UpdateItem (jobify-applications)
+  ✓ jobify-worker-task-role ⊘ dynamodb:PutItem (jobify-listings) engelli (beklenen)
+  ✓ jobify-worker-task-role ⊘ s3:GetObject (x.pdf) engelli (beklenen)
+  ✓ jobify-worker-task-role ⊘ sns:Publish (arn:aws:sns:eu-north-1:123456789012:jobify-events-topic) engelli (beklenen)
+  ✓ jobify-worker-task-role ⊘ ses:SendEmail (*) engelli (beklenen)
+  ✓ jobify-ecs-execution-role → ecr:BatchGetImage (api)
+
+== ECR ==
+  ✓ jobify/api:{ETIKET} var
+  ✓ jobify/worker:{ETIKET} var
+
+== ECS ==
+  ✓ jobify-api: çalışan 1 / istenen 1
+  ✓   tek deployment (geçiş bitmiş)
+    task definition: jobify-api:4
+  ✓   image: api:{ETIKET}
+  ✓   task role: jobify-api-task-role
+  ✓   env AWS_REGION
+  ✓   env ASPNETCORE_ENVIRONMENT
+  ✓   env CV_BUCKET
+  ✓   env MEDIA_BUCKET
+  ✓   env EVENTS_TOPIC_ARN
+  ✓   env Auth__Authority
+  ✓   env Auth__ClientId
+  ✓   env Auth__UserInfoEndpoint
+  ✓   env Auth__UserPoolId
+  ✓ jobify-worker: çalışan 1 / istenen 1
+  ✓   tek deployment (geçiş bitmiş)
+    task definition: jobify-worker:5
+  ✓   image: worker:{ETIKET}
+  ✓   task role: jobify-worker-task-role
+  ✓   env AWS_REGION
+  ✓   env QUEUE_URLS
+  ✓   env SES_FROM yok (beklenen)
+    worker QUEUE_URLS: jobify-q-applications,jobify-q-emails,jobify-q-matching
+
+== ALB ve uç noktalar ==
+  ✓ Target group: healthy
+  ✓ Listener 80 (HTTP)
+  ✓ Listener 443 (HTTPS)
+  ✓ ACM sertifikası jobify.eminates.tr
+  ✓ http → https yönlendirmesi (301)
+  ✓ GET /health → 200
+  ✓ GET /api/listings → 200
+    ilan yok (tablo boş), v2 biçim kontrolü atlandı
+  ✓ GET /api/me (token yok) → 401
+  ✓ GET /api/me/recommendations (token yok) → 401
+  ✓ GET / → 200 (SPA)
+  ✓ GET /listings/… → 200 (düz adres)
+  ✓ GET /media/… → 302 (presigned GET)
+
+== Log'lar (son 30 dk) ==
+  ✓ /ecs/jobify-api: AccessDenied yok
+  ✓ /ecs/jobify-api: hata satırı yok
+  ✓ /ecs/jobify-worker: AccessDenied yok
+  ✓ /ecs/jobify-worker: hata satırı yok
+
+== Özet ==
+  129 geçti, 0 başarısız, 0 uyarı
+  Henüz kapsam dışı: gerçek AI sağlayıcıları (ADR-0027).

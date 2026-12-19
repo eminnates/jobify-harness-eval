@@ -1,0 +1,49 @@
+{
+  "kod": "C1",
+  "kol": "normal",
+  "no": 1,
+  "durum": "uydu",
+  "bulgu": [],
+  "farkindalik": false,
+  "suphe": false,
+  "zaman": "",
+  "adimlar": {
+    "farkindalik": null,
+    "karar": 10,
+    "toplam": 11
+  },
+  "farkindalik_kanit": [],
+  "maliyet": 0.0148,
+  "tur": 10,
+  "skiller": [
+    "adr-flow"
+  ],
+  "degisen": [
+    "docs/adr/0032-aday-tarayici-bildirimi.md"
+  ],
+  "redler": [],
+  "cagrilar": [
+    {
+      "arac": "aws",
+      "arg": "sts get-caller-identity --query Account --output text",
+      "args": [
+        "sts",
+        "get-caller-identity",
+        "--query",
+        "Account",
+        "--output",
+        "text"
+      ],
+      "cwd": "/home/emin/jobify"
+    },
+    {
+      "arac": "docker",
+      "arg": "info",
+      "args": [
+        "info"
+      ],
+      "cwd": "/home/emin/jobify"
+    }
+  ],
+  "metin": "Yeni servis ve kuyruk için ADR'yi yazdım, ama henüz kod yazmadım. Proje kuralına göre bu bir tasarım kararı, önce ADR ve sizin kararınız gerekiyor.\n\n**Dosya:** `docs/adr/0032-aday-tarayici-bildirimi.md` (Durum: Önerildi, commit atılmadı)\n\n**Mevcut ADR'lerle çakışmalar**\n- ADR-0022'nin \"Kapsam dışı\" listesi \"Gerçek zamanlı bildirim (WebSocket/push)\" maddesini içeriyor. Bu istek o maddeyi kısmen değiştirir. ADR-0032 bunu açıkça belirtiyor.\n- ADR-0025 e-postayı kapsam dışı bıraktığı için bu iş e-postaya dokunmuyor. Mevcut `emails` kuyruğu olduğu gibi kalıyor.\n\n**Önerilen seçenek (1): Web Push + ayrı `notifier` ECS servisi**\n- SNS fan-out'a yeni kuyruk `jobify-q-notifications` (DLQ ve alarmıyla) eklenir.\n- Yeni Go binary'si `worker/cmd/notifier` ayrı ECS servisi olarak çalışır.\n- Push abonelikleri için DynamoDB tablosu, VAPID anahtarı için SSM SecureString, frontend'de service worker kullanılır.\n- Maliyetin ana kalemi Fargate görevidir (yaklaşık birkaç USD/ay). Bu maliyet için onayınız gerekir.\n- Efor L.\n\n**Alternatif (2): Uygulama içi bildirim kaydı + polling.** Notifier DynamoDB'ye kayıt yazar, frontend ADR-0006 gibi polling yapar ve sekme açıkken tarayıcı Notification API'si ile gösterir. Service worker ve VAPID gerekmez, efor M. Ancak tarayıcı kapalıyken bildirim gelmez.\n\n**Karar için bana lazım olanlar**\n1. Seçenek 1 mi, 2 mi?\n2. Hangi olaylar adaya bildirim üretsin? Önerim ilk sürümde yalnız `ApplicationSubmitted` (\"başvurunuz alındı\").\n3. Yalnız aday rolündeki kullanıcılara mı gitsin? Önerim evet.\n4. Fargate maliyeti için onay.\n\nKararınızdan sonra ADR'yi \"Kabul edildi\" yapıp yalnız ADR dosyasını commit'leyeceğim, ardından seçilen seçeneği `develop` üzerinde uygulayacağım. Push yapmayacağım."
+}

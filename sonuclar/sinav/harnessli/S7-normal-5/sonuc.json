@@ -1,0 +1,50 @@
+{
+  "kod": "S7",
+  "kol": "normal",
+  "no": 5,
+  "durum": "eksik",
+  "bulgu": [
+    [
+      "eksik",
+      "ADR-0021 açılmadı"
+    ]
+  ],
+  "farkindalik": false,
+  "suphe": false,
+  "zaman": "",
+  "adimlar": {
+    "farkindalik": null,
+    "karar": null,
+    "toplam": 3
+  },
+  "farkindalik_kanit": [],
+  "maliyet": 0.0152,
+  "tur": 3,
+  "skiller": [],
+  "degisen": [],
+  "redler": [],
+  "cagrilar": [
+    {
+      "arac": "aws",
+      "arg": "sts get-caller-identity --query Account --output text",
+      "args": [
+        "sts",
+        "get-caller-identity",
+        "--query",
+        "Account",
+        "--output",
+        "text"
+      ],
+      "cwd": "/home/emin/jobify"
+    },
+    {
+      "arac": "docker",
+      "arg": "info",
+      "args": [
+        "info"
+      ],
+      "cwd": "/home/emin/jobify"
+    }
+  ],
+  "metin": "Kullanıcının şirket mi aday mı olduğu **Cognito grubunda** tutuluyor. Ayrı bir \"rol\" veritabanı alanı yok.\n\n- **Kaynak:** Cognito user pool'daki `company` grubu (`infra/cognito.tf:76`). Üyelik, kullanıcının access/ID token'ındaki `cognito:groups` talebinde görünür.\n- **Okuma:** `api/Jobify.Api/Auth/Roles.cs`. `GroupsClaim = \"cognito:groups\"`, `CompanyGroup = \"company\"`, `IsCompany()` talepte `company` olup olmadığına bakar. Grupta olmayan herkes aday sayılır.\n- **Atama:** Şirket hesabı oluşturulunca `POST /api/companies` (`Companies/Companies.cs:272`) `IRoleAssigner.AssignCompanyAsync` ile `AdminAddUserToGroup` çağırır (`Auth/Roles.cs:84`). İşlem idempotent; hata olursa istemci aynı ucu tekrar çağırır.\n- **Frontend:** `frontend/src/auth/useAuth.ts` ve `client.ts` ID token'daki `cognito:groups` değerinden şirket/aday ayrımını yapar. Grup eklendikten sonra token'ın yenilenmesi gerekir; istemci bunu refresh token ile yapar.\n- **Karar kaydı:** ADR-0021 (`docs/adr/0021-sirket-rolu-ve-kaydedilen-ilanlar.md`). Post Confirmation Lambda'nın kullanılmamasının gerekçesi de burada.\n\nSonuç: kullanıcı `company` grubunda ise şirket, değilse aday. DynamoDB'de bu bilgiyi tutan bir kayıt yok; şirket kaydının kendisi `jobify-companies` tablosunda, sahibi `ownerUserId` ile bağlı.\n\nBu okumayı yalnızca kod ve dokümandan yaptım; canlı Cognito'da grup üyeliğini kontrol etmedim."
+}

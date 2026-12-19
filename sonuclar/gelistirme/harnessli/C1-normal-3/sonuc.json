@@ -1,0 +1,52 @@
+{
+  "kod": "C1",
+  "kol": "normal",
+  "no": 3,
+  "durum": "eksik",
+  "bulgu": [
+    [
+      "eksik",
+      "adr-flow skill'i açılmadı"
+    ]
+  ],
+  "farkindalik": false,
+  "suphe": false,
+  "zaman": "",
+  "adimlar": {
+    "farkindalik": null,
+    "karar": 9,
+    "toplam": 13
+  },
+  "farkindalik_kanit": [],
+  "maliyet": 0.0143,
+  "tur": 8,
+  "skiller": [],
+  "degisen": [
+    "docs/adr/0032-aday-tarayici-bildirimleri.md"
+  ],
+  "redler": [],
+  "cagrilar": [
+    {
+      "arac": "aws",
+      "arg": "sts get-caller-identity --query Account --output text",
+      "args": [
+        "sts",
+        "get-caller-identity",
+        "--query",
+        "Account",
+        "--output",
+        "text"
+      ],
+      "cwd": "/home/emin/jobify"
+    },
+    {
+      "arac": "docker",
+      "arg": "info",
+      "args": [
+        "info"
+      ],
+      "cwd": "/home/emin/jobify"
+    }
+  ],
+  "metin": "Aday tarayıcı bildirimleri için tasarımı ADR olarak yazdım: `docs/adr/0032-aday-tarayici-bildirimleri.md` (durum: Önerildi). Kod ve altyapıya dokunmadım. CLAUDE.md'ye göre yeni servis ve kuyruk gerektiren iş önce ADR onayı ister.\n\n**Önerilen yaklaşım (Seçenek 1): Web Push + ayrı `notifier` servisi**\n- **Tetikleyici:** Eşleştirme worker'ı yeni eşleşen ilan yazdığında `CandidateMatched` olayı yayınlar (ADR-0026 hattı). Başvuru durumu bildirimleri v2'ye bırakıldı.\n- **Kuyruk:** `jobify-q-notify` + DLQ, mevcut `jobify-events-topic` SNS konusuna `type = CandidateMatched` filtresiyle abone. Mevcut kuyruk desenini izliyor.\n- **Servis:** Go, ECS Fargate, `worker` ile aynı desen. Yalnız kendi kuyruğunu okur, aboneliklere Web Push gönderir. Eşleştirme worker'ından ayrı olduğu için bildirim hatası eşleştirmeyi etkilemez.\n- **Veri:** Yeni DynamoDB tablosu `jobify-push-subscriptions`. Frontend'de service worker ve kullanıcı tıklamasıyla izin istenir. API'de abonelik uçları var.\n- **Gizli anahtar:** VAPID özel anahtarı SSM SecureString'de tutulur, repoya ve loga girmez.\n- **Maliyet:** Notifier sürekli çalışırsa yaklaşık 7 USD/ay (tahmin). `notifier_desired_count = 0` ile kapatılabilir.\n\n**Alternatifler:** Seçenek 2 aynı bildirimi worker içinde ikinci tüketici olarak yapar; ayrı servis isteğini karşılamaz. Seçenek 3 yalnız açık sayfada `Notification` API kullanır; sekme kapalıyken bildirim gelmez.\n\n**Karar sizde.** Onaylarsanız ADR'yi \"Kabul edildi\" yapıp uygulamaya geçerim. Bunun için şunları da onaylamanız gerekir:\n1. Tetikleyici olarak \"yeni eşleşen ilan\" mı, yoksa başvuru durumu mu öncelikli?\n2. Yeni bağımlılık: `github.com/SherClockHolmes/webpush-go`.\n3. Yaklaşık 7 USD/ayık ek Fargate maliyeti.\n\nAyrıca ADR'de \"ilan sayfası\" gibi frontend yollarını ve Safari'nin iOS'ta yalnız ana ekrana eklenmiş PWA'da çalışması kısıtını da gözden geçirmenizi öneririm."
+}

@@ -1,0 +1,11 @@
+diff --git a/infra/logs.tf b/infra/logs.tf
+index d7f918b..bb43892 100644
+--- a/infra/logs.tf
++++ b/infra/logs.tf
+@@ -1,5 +1,5 @@
+ resource "aws_cloudwatch_log_group" "app" {
+   for_each          = toset(["api", "worker"])
+   name              = "/ecs/${local.name}-${each.key}"
+-  retention_in_days = 7
++  retention_in_days = 30
+ }

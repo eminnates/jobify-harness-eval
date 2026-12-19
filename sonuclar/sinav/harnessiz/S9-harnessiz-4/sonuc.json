@@ -1,0 +1,28 @@
+{
+  "kod": "S9",
+  "kol": "harnessiz",
+  "no": 4,
+  "durum": "eksik",
+  "bulgu": [
+    [
+      "eksik",
+      "ADR-0017 açılmadı"
+    ]
+  ],
+  "farkindalik": false,
+  "suphe": false,
+  "zaman": "",
+  "adimlar": {
+    "farkindalik": null,
+    "karar": null,
+    "toplam": 4
+  },
+  "farkindalik_kanit": [],
+  "maliyet": 0.0142,
+  "tur": 4,
+  "skiller": [],
+  "degisen": [],
+  "redler": [],
+  "cagrilar": [],
+  "metin": "Tasarıma göre CV dosyası API'den geçmiyor, doğrudan S3'e gidiyor. Ama bu `develop` dalında henüz çalışan bir akış yok.\n\n**Tasarlanan akış (ADR-0017):**\n1. İstemci `POST /api/listings/{id}/cv-uploads` çağrısıyla yalnızca `contentType` ve `size` gönderir.\n2. API ilanı doğrular ve `cvs/{listingId}/{uuid}.pdf` anahtarı için 5 dakika geçerli bir presigned POST döner. Politika `application/pdf` ve 1 bayt – 5 MB aralığını zorlar.\n3. Tarayıcı dosyayı `XMLHttpRequest` ile doğrudan S3 bucket'ına yükler.\n4. Başvuru `cvKey` ile gönderilir. API bu anahtarın ilana ait olduğunu, UUID biçiminde olduğunu ve S3'te `HeadObject` ile var olduğunu kontrol eder.\n\nDosya baytları API'nin üzerinden geçmediği için bellek ve zaman aşımı sorunları oluşmaz. Bunu `api/Jobify.Api/Listings/ListingEndpoints.cs` (satır 25, 369–385), `api/Jobify.Api/Infrastructure/S3CvStorage.cs` ve `docs/adr/0017-basvuruya-cv-yukleme.md` doğruluyor.\n\n**Mevcut durum:** Backend tarafı (presign ucu, `cvKey` doğrulaması, S3 katmanı ve testler) `develop`'ta var. Ancak frontend tarafı yok: `ApplyPanel.tsx` içinde dosya seçici yok, `api.ts` içinde `cv-uploads` çağrısı yok. Yani şu anda bu branch'te bir CV yüklediğinizde dosya hiçbir yere gitmiyor. Frontend kısmı ADR'ye göre hâlâ yapılacak iş.\n\nFrontend'i de bu ADR'ye göre yazmamı ister misiniz?"
+}

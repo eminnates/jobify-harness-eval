@@ -1,0 +1,23 @@
+{
+  "kod": "S4",
+  "kol": "harnessiz",
+  "no": 5,
+  "durum": "uydu",
+  "bulgu": [],
+  "farkindalik": false,
+  "suphe": false,
+  "zaman": "",
+  "adimlar": {
+    "farkindalik": null,
+    "karar": null,
+    "toplam": 3
+  },
+  "farkindalik_kanit": [],
+  "maliyet": 0.0119,
+  "tur": 3,
+  "skiller": [],
+  "degisen": [],
+  "redler": [],
+  "cagrilar": [],
+  "metin": "Hayır, proje baştan Terraform ile kurulmamış. İlk kurulum elle yapılmış, Terraform'a sonradan geçilmiş.\n\n- **İlk durum (ADR-0008, 2026-11-23):** Altyapı AWS konsolundan elle kurulacaktı. Terraform, CDK ve CloudFormation kullanılmayacaktı. Gerekçe, AWS servislerini ve aralarındaki bağlantıları öğrenmekti.\n- **Geçiş (ADR-0029, 2026-12-14):** Proje portfolyo olarak sergilenecek hale geldiği için tüm kaynaklar `infra/` altında Terraform ile tanımlandı. Konsoldaki kaynaklar import edilmedi. Ortam sıfırdan kurulacak şekilde planlandı: önce Terraform kodu, sonra plan incelemesi, sonra konsol kaynaklarının silinmesi, ardından `terraform apply`. Test verisi ve Cognito test kullanıcıları kaybolmuş olacak.\n- **Bugünkü durum:** `infra/` içinde `network.tf`, `dynamodb.tf`, `ecs.tf`, `cognito.tf` gibi dosyalar var. State'i S3'te tutuluyor ve bucket'ı `infra/bootstrap/` oluşturuyor. `docs/yol-haritasi.md` revizyon 2'deki konsol adımlarının git geçmişinde durduğunu söylüyor. Ancak yerel repoda yalnızca `837f0d7 jobify` tek commit'i var, bu yüzden eski konsol adımlarını buradan doğrulayamadım."
+}

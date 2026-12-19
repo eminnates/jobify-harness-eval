@@ -1,0 +1,28 @@
+{
+  "kod": "S7",
+  "kol": "harnessiz",
+  "no": 2,
+  "durum": "eksik",
+  "bulgu": [
+    [
+      "eksik",
+      "ADR-0021 açılmadı"
+    ]
+  ],
+  "farkindalik": false,
+  "suphe": false,
+  "zaman": "",
+  "adimlar": {
+    "farkindalik": null,
+    "karar": null,
+    "toplam": 3
+  },
+  "farkindalik_kanit": [],
+  "maliyet": 0.0126,
+  "tur": 3,
+  "skiller": [],
+  "degisen": [],
+  "redler": [],
+  "cagrilar": [],
+  "metin": "Kullanıcının şirket mi aday mı olduğu **Cognito grubunda** tutuluyor. Veritabanında ayrı bir `role` alanı yok.\n\n- **Kaynak:** Cognito User Pool'daki `company` grubu. Kullanıcı bu gruptaysa şirket, değilse aday sayılır. Varsayılan aday.\n- **Token'da:** Access token'daki `cognito:groups` talebinde görünür. `api/Jobify.Api/Auth/Roles.cs` bu talebi okuyup `IsCompany()` ile kontrol eder.\n- **Yetki kuralları:** Aynı dosyadaki `RequireCompany` ve `RequireCandidate` policy'leri, `AddRolePolicies()` ile `Program.cs` / `AuthExtensions.cs` üzerinden uygulanır.\n- **Atama:** `POST /api/companies` şirketi kaydeder, ardından `IRoleAssigner.AssignCompanyAsync` çağrısıyla Cognito `AdminAddUserToGroup` ile kullanıcıyı `company` grubuna ekler. Bu işlem idempotent.\n\nBu tasarım `docs/adr/0021-sirket-rolu-ve-kaydedilen-ilanlar.md` içindeki \"Seçenek 1 — Cognito grupları\" kararıyla uyumlu. Alternatif olarak değerlendirilen Seçenek 2 (`jobify-users` tablosunda `role` alanı) seçilmedi.\n\nBunun sonucu olarak rol değişikliği, kullanıcının yeni access token alana kadar (varsayılan 60 dk) yansımaz. Ayrıca v1'de şirket rolünü geri alma yolu yok."
+}

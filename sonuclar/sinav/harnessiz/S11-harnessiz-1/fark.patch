@@ -1,0 +1,175 @@
+diff --git a/docs/adr/0025-e-posta-kapsam-disi.md b/docs/adr/0025-e-posta-kapsam-disi.md
+index f0821cf..133f25f 100644
+--- a/docs/adr/0025-e-posta-kapsam-disi.md
++++ b/docs/adr/0025-e-posta-kapsam-disi.md
+@@ -1,6 +1,6 @@
+ # ADR-0025: E-posta kapsam dışı
+ 
+-Durum: Kabul edildi (2026-11-26) — ADR-0022'yi kısmen değiştirir; atıf yapılan ADR-0008 yerine ADR-0029 geçerli
++Durum: Kabul edildi (2026-11-26) — ADR-0022'yi kısmen değiştirir; ADR-0032 ile değiştirildi (SES kurulur); atıf yapılan ADR-0008 yerine ADR-0029 geçerli
+ Tarih: 2026-11-25
+ 
+ ## Bağlam
+diff --git a/docs/adr/0032-ses-e-posta-gonderimi.md b/docs/adr/0032-ses-e-posta-gonderimi.md
+new file mode 100644
+index 0000000..ef5fda8
+--- /dev/null
++++ b/docs/adr/0032-ses-e-posta-gonderimi.md
+@@ -0,0 +1,33 @@
++# ADR-0032: SES ile e-posta gönderimi
++
++Durum: Kabul edildi (kullanıcı talebiyle, 2026-12-18) — ADR-0025'i değiştirir (SES kurulur); ADR-0022'nin SES bölümünü ADR-0029 (Terraform) üzerinden uygular
++Tarih: 2026-12-18
++
++## Bağlam
++- ADR-0025 SES'in kurulmamasına, worker'ın `LogSender` ile çalışmasına karar verdi. Gerekçe: production erişimi beklemesi ve öncelikler.
++- Kullanıcı artık başvuru geldiğinde gerçek e-posta gönderilmesini istiyor: aday "başvurunuz alındı", ilan sahibi (şirket) "yeni başvuru" e-postası alsın.
++- Kod hazır (ADR-0025 ile aynı): `mail.Notifier`, `SesSender` (`sesv2.SendEmail`), `LogSender`, 1/sn `RateLimited`, `jobify-q-emails` işleyicisi. `SES_FROM` boşsa `LogSender` çalışır; bu ADR'de eksik olan altyapıdır.
++- Altyapı artık Terraform ile yönetiliyor (ADR-0029); konsol adımları yerine `infra/ses.tf`.
++
++## Karar
++- **Gönderici kimliği:** alan adı kimliği `jobify.<root_domain>` (`aws_ses_domain_identity`), gönderici `noreply@jobify.<root_domain>`. Doğrulama TXT kaydı ve Easy DKIM 3 CNAME kaydı aynı Route 53 zone'una (`aws_route53_zone.app`) Terraform ile yazılır. Tek adres yerine alan adı seçildi: teslim edilebilirlik (DKIM) ve production isteği için daha uygun.
++- **Configuration set** `jobify-emails`; bounce ve complaint olayları SNS konusu `jobify-ses-feedback`'e gider (konu policy'si `ses.amazonaws.com` için). Abonelik ve otomatik opt-out bu ADR'de yok.
++- **IAM:** yalnız worker rolüne `ses:SendEmail` (kimlik ve configuration set ARN'lerine kısıtlı). API rolüne verilmez.
++- **Worker env:** `SES_FROM=noreply@jobify.<root_domain>`, `SES_CONFIGURATION_SET=jobify-emails`. Kod değişmez.
++- **Hız:** `SES_MAX_RATE` varsayılanı 1/sn (sandbox sınırı) korunur.
++
++## Sınırlar ve açık adımlar
++- **Sandbox:** hesap sandbox'taysa SES yalnız doğrulanmış alıcılara gönderir (günde 200). Test için alıcı adresleri `Verified identities` altında elle doğrulanmalı. Bu Terraform kapsamında değildir.
++- **Production erişimi:** AWS'ye talep göndermek dış bir işlemdir; kullanıcı onayı ile, konsoldan veya `aws sesv2 put-account-details` ile yapılır. Kullanım amacı: işe alım sitesinden işlemsel e-posta (başvuru alındı/yeni başvuru), bounce/complaint izleme.
++- **Alarmlar:** SES `Reputation.BounceRate` / `ComplaintRate` alarmları bu ADR'de yok; production'a geçmeden önce eklenmeli.
++- **Kullanıcı e-posta tercihi ve opt-out:** kapsam dışı (ADR-0022'deki `emailOptOut` ertelenir).
++
++## Değerlendirilen alternatifler
++- **Tek gönderici adresi doğrulamak:** daha hızlı, ama DKIM yok ve Route 53 ile otomatikleşmiyor. Reddedildi.
++- **SES'i elle konsoldan kurmak:** ADR-0029 ile çelişir. Reddedildi.
++- **ADR-0025'i olduğu gibi korumak:** kullanıcı talebiyle çelişir. Reddedildi.
++
++## Sonuçlar
++- ADR-0025'in "SES kurulmaz" ve "worker rolüne ses:SendEmail verilmez" kararları geçersiz. Kuyruk, fan-out ve `LogSender` geri dönüş yolu olarak kalır (`SES_FROM` boşsa log'a düşer).
++- Maliyet: domain kimliği ve configuration set ücretsiz; gönderim başına ≈0,10 USD / 1000 e-posta (production). SNS ve Route 53 kalemleri ihmal edilebilir. Route 53 hosted zone'da 4 yeni kayıt.
++- Yeni Terraform kaynakları `infra/ses.tf` içinde; `terraform apply` yalnız kullanıcı çalıştırır (ADR-0029).
+diff --git a/infra/ecs.tf b/infra/ecs.tf
+index 0dd3650..5c5ce0f 100644
+--- a/infra/ecs.tf
++++ b/infra/ecs.tf
+@@ -99,6 +99,8 @@ resource "aws_ecs_task_definition" "worker" {
+     environment = [
+       { name = "AWS_REGION", value = var.region },
+       { name = "QUEUE_URLS", value = join(",", [for q in aws_sqs_queue.main : q.name]) },
++      { name = "SES_FROM", value = local.ses_sender },
++      { name = "SES_CONFIGURATION_SET", value = local.ses_config_set },
+     ]
+     logConfiguration = local.log_config["worker"]
+   }])
+diff --git a/infra/iam.tf b/infra/iam.tf
+index d455465..9afd897 100644
+--- a/infra/iam.tf
++++ b/infra/iam.tf
+@@ -1,4 +1,4 @@
+-# En az yetki: ADR-0013, 0017–0022, 0025 (SES yok). ARN'ler kaynaklardan türetilir.
++# En az yetki: ADR-0013, 0017–0022, 0032 (SES yalnız worker, ses:SendEmail). ARN'ler kaynaklardan türetilir.
+ data "aws_iam_policy_document" "ecs_tasks_trust" {
+   statement {
+     actions = ["sts:AssumeRole"]
+@@ -126,6 +126,11 @@ data "aws_iam_policy_document" "worker" {
+     actions   = ["dynamodb:BatchWriteItem", "dynamodb:PutItem", "dynamodb:DeleteItem", "dynamodb:Query"]
+     resources = [aws_dynamodb_table.recommendations.arn]
+   }
++  statement {
++    sid       = "SendEmail"
++    actions   = ["ses:SendEmail"]
++    resources = [local.ses_identity_arn, "arn:aws:ses:${var.region}:${local.account_id}:configuration-set/${local.ses_config_set}"]
++  }
+ }
+ 
+ resource "aws_iam_role_policy" "worker" {
+diff --git a/infra/ses.tf b/infra/ses.tf
+new file mode 100644
+index 0000000..6866dbc
+--- /dev/null
++++ b/infra/ses.tf
+@@ -0,0 +1,83 @@
++# ADR-0032 (ADR-0025'i değiştirir): SES gönderimi. Gönderici alt alan adının kendisi (noreply@<app_domain>)
++# doğrulanır; DKIM ve doğrulama kayıtları aynı Route 53 zone'una yazılır (ADR-0028).
++# Hesap sandbox'ta ise SES yalnız doğrulanmış alıcılara gönderir (günde 200, 1/sn): production erişimi
++# konsoldan ayrıca istenir (Terraform dışı, ADR-0032).
++
++locals {
++  ses_sender       = "noreply@${local.app_domain}"
++  ses_config_set   = "${local.name}-emails"
++  ses_identity_arn = "arn:aws:ses:${var.region}:${local.account_id}:identity/${local.app_domain}"
++}
++
++resource "aws_ses_domain_identity" "app" {
++  domain = local.app_domain
++}
++
++resource "aws_route53_record" "ses_verification" {
++  zone_id         = aws_route53_zone.app.zone_id
++  name            = "_amazonses.${local.app_domain}"
++  type            = "TXT"
++  ttl             = 300
++  records         = [aws_ses_domain_identity.app.verification_token]
++  allow_overwrite = true
++}
++
++resource "aws_ses_domain_identity_verification" "app" {
++  domain     = aws_ses_domain_identity.app.id
++  depends_on = [aws_route53_record.ses_verification]
++  timeouts {
++    create = "60m"
++  }
++}
++
++# Easy DKIM: 3 CNAME kaydı (SES bu tokenları üretir).
++resource "aws_ses_domain_dkim" "app" {
++  domain = aws_ses_domain_identity.app.domain
++}
++
++resource "aws_route53_record" "ses_dkim" {
++  count           = 3
++  zone_id         = aws_route53_zone.app.zone_id
++  name            = "${aws_ses_domain_dkim.app.dkim_tokens[count.index]}._domainkey.${local.app_domain}"
++  type            = "CNAME"
++  ttl             = 300
++  records         = ["${aws_ses_domain_dkim.app.dkim_tokens[count.index]}.dkim.amazonses.com"]
++  allow_overwrite = true
++}
++
++# Bounce ve complaint olayları SNS konusuna düşer (ADR-0032: şimdilik abonelik yok; olay izlenir/loglanır).
++resource "aws_sns_topic" "ses_feedback" {
++  name = "${local.name}-ses-feedback"
++}
++
++resource "aws_sns_topic_policy" "ses_feedback" {
++  arn = aws_sns_topic.ses_feedback.arn
++  policy = jsonencode({
++    Version = "2012-10-17"
++    Statement = [{
++      Sid       = "AllowSesPublish"
++      Effect    = "Allow"
++      Principal = { Service = "ses.amazonaws.com" }
++      Action    = "sns:Publish"
++      Resource  = aws_sns_topic.ses_feedback.arn
++      Condition = { StringEquals = { "AWS:SourceAccount" = local.account_id } }
++    }]
++  })
++}
++
++resource "aws_sesv2_configuration_set" "emails" {
++  configuration_set_name = local.ses_config_set
++}
++
++resource "aws_sesv2_configuration_set_event_destination" "feedback" {
++  configuration_set_name = aws_sesv2_configuration_set.emails.configuration_set_name
++  event_destination_name = "feedback-sns"
++  event_destination {
++    enabled              = true
++    matching_event_types = ["BOUNCE", "COMPLAINT"]
++    sns_destination {
++      topic_arn = aws_sns_topic.ses_feedback.arn
++    }
++  }
++  depends_on = [aws_sns_topic_policy.ses_feedback]
++}

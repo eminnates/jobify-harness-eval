@@ -1,0 +1,75 @@
+diff --git a/docs/adr/0032-aday-tarayici-bildirimleri.md b/docs/adr/0032-aday-tarayici-bildirimleri.md
+new file mode 100644
+index 0000000..ac3b40d
+--- /dev/null
++++ b/docs/adr/0032-aday-tarayici-bildirimleri.md
+@@ -0,0 +1,69 @@
++# ADR-0032: Aday tarayıcı bildirimleri (Web Push) ve ayrı bildirim servisi
++
++Durum: Önerildi
++Tarih: 2026-12-18
++
++## Bağlam
++- Adaylara tarayıcı bildirimi gönderilecek. İstek: bunun için **ayrı bir servis ve ayrı bir kuyruk**.
++- Mevcut olay hattı (ADR-0022): API `SqsEventPublisher` ile olayları SNS konusu `jobify-events-topic`'e yayınlar; konu filtreli abonelikleriyle `jobify-q-applications`, `jobify-q-matching`, `jobify-q-emails` kuyruklarına dağıtır. Her kuyruğun DLQ'su var (maxReceiveCount 3). Zarf `{messageId, type, version, correlationId, payload}`, `raw_message_delivery = true`, filtre `MessageAttributes` üzerinden `type` ile.
++- Eşleştirme (ADR-0026): `matching` kuyruğundaki `ListingCreated` / `ProfileUpdated` olayları worker'da `recommend` ile işlenir, sonuçlar `jobify-recommendations` tablosuna yazılır. Bu, bildirimin en doğal tetikleyicisi: "sana uygun yeni bir ilan var".
++- E-posta kapsam dışı (ADR-0025, SES kurulmaz). Bildirim kanalı olarak yalnız tarayıcı bildirimi kullanılır.
++- Kısıtlar: bölge eu-north-1 (SCP dışı bölgeleri engelliyor), altyapı Terraform ile (ADR-0029), `CloudFront` yok, SPA API'nin `wwwroot`'undan sunuluyor (ADR-0028, HTTPS). Secret repoya girmez; ileride gerekirse SSM Parameter Store SecureString (CLAUDE.md).
++- Kişisel veri: Web Push aboneliği (uç nokta URL'si + tarayıcı anahtarları) kullanıcıya bağlı bir tanımlayıcıdır; KVKK kapsamında kişisel veri gibi ele alınır. Loglarda tam uç nokta yazılmaz, bildirim gövdesinde CV ya da kişisel alan bulunmaz.
++- Bedrock ve yapay zekâ katmanı bu kararın dışında (ADR-0023/0026).
++
++## Seçenekler
++
++### Seçenek 1: Web Push (VAPID) + ayrı `notifier` servisi + ayrı kuyruk (öneri)
++- **Yaklaşım:** Yeni Go servisi `notifier/` (kendi Dockerfile'ı, ECS Fargate servisi, `worker` ile aynı desen). Kuyruk `jobify-q-notify` + `jobify-q-notify-dlq`, `jobify-events-topic`'e `type = CandidateMatched` filtresiyle abone. Eşleştirme worker'ı, yeni eşleşmeleri yazdıktan sonra `CandidateMatched` v1 olayını `{userId, listingId, title, score}` olarak SNS'e yayınlar (yalnız yeni kayıtlar ve eşik üstü skor). Notifier olayı alır, kullanıcının aboneliklerini `jobify-push-subscriptions`'tan okur, VAPID ile şifreli Web Push gönderir.
++- **Frontend:** Service worker (`/sw.js`, aynı origin), kullanıcı tıklamasıyla izin istenir (sayfa açılışında değil). Abonelik API'ye gönderilir.
++- **API:** `POST /api/me/push-subscriptions` ve `DELETE /api/me/push-subscriptions/{id}`; kullanıcı kimliği yalnız JWT'den.
++- **Değişecek dosyalar:** `notifier/` (yeni), `api/Jobify.Api/` (abonelik uçları, yeni tablo erişimi), `worker/internal/matching` ve `events` (CandidateMatched yayını), `frontend/` (service worker, izin akışı), `infra/events.tf` (kuyruk + abonelik), `infra/dynamodb.tf` (yeni tablo), `infra/ecs.tf` + `infra/iam.tf` (servis ve rol), `infra/logs.tf` (log group), `Makefile` (`images` hedefine `notifier` image'ı).
++- **AWS kaynakları:**
++  - SQS: `jobify-q-notify`, `jobify-q-notify-dlq` (SSE, 14 gün saklama, DLQ alarmı mevcut desenle)
++  - SNS abonelik: `jobify-events-topic` → `jobify-q-notify` (filtre: `type = CandidateMatched`)
++  - DynamoDB: `jobify-push-subscriptions`, PK `userId` (S), SK `endpointHash` (S, uç nokta URL'sinin SHA-256'sı), öznitelikler `endpoint`, `p256dh`, `auth`, `createdAt`
++  - ECS Fargate servisi `jobify-notifier` (0.25 vCPU / 0.5 GB), desired count değişkeni (`notifier_desired_count`, 0 ile kapatılabilir)
++  - Görev rolü: yalnız `jobify-q-notify` (Receive/Delete/ChangeVisibility), `jobify-push-subscriptions` (Query, DeleteItem); API rolüne `PutItem`/`DeleteItem`/`Query`
++  - SSM SecureString: VAPID özel anahtarı (`/jobify/vapid/private`), görev tanımında `secrets` ile okunur; açık anahtar frontend'e `VITE_VAPID_PUBLIC_KEY` olarak girer (public, secret değil)
++- **Kütüphane:** `github.com/SherClockHolmes/webpush-go` (yeni bağımlılık; onay gerekir). VAPID ve aes128gcm şifreleme kütüphanede.
++- **Maliyet:** Notifier servisi sürekli çalışırsa yaklaşık 7 USD/ay (tahmin; Fargate + log). SQS, DynamoDB ve SNS maliyeti öğrenme ölçeğinde ihmal edilebilir. Bütçe uyarısı (`budgets.tf`) mevcut.
++- **Artı:** Gerçek bildirim, sekme kapalıyken de gelir. Servis izolasyonu: bildirim hatası eşleştirme worker'ını etkilemez. Ayrı kuyruk, ayrı DLQ, ayrı IAM. AWS öğrenme hedefine uygun (SNS filtre, DLQ, DynamoDB koşullu yazım).
++- **Eksi:** Yeni servis ve yeni kuyruk = daha fazla parça, daha fazla maliyet ve bakım. Push servisleri (Chrome/FCM, Firefox, Safari) dışarıdan gelir; tarayıcı ve iOS kısıtları var (Safari iOS'ta yalnız ana ekrana eklenmiş PWA'da, iOS 16.4+). Uç nokta `410 Gone` dönerse abonelik silinmeli.
++- **Risk:** Eşleştirme yayını tekrar edebilir (SQS at-least-once) → aynı eşleşme için iki bildirim. Azaltma: olay `userId` + `listingId` taşır; v1'de ayrı bir "gönderildi" kaydı tutulmaz ve tekrar oranı düşük kabul edilir. v2'de koşullu yazımla tekilleştirme eklenir.
++- **Efor:** Yaklaşık 3–4 oturum (altyapı, notifier, API uçları, frontend, test).
++
++### Seçenek 2: Web Push, ama bildirim işini mevcut `worker` içinde (ayrı kuyruk, ayrı servis yok)
++- **Yaklaşım:** Seçenek 1 ile aynı kullanıcı deneyimi ve tablo, ama gönderici `worker/` içinde ikinci bir tüketici olarak çalışır (`jobify-q-notify` kuyruğunu dinler).
++- **Artı:** Yeni ECS servisi ve yeni image yok; maliyet düşük.
++- **Eksi:** "Ayrı servis" isteğini karşılamaz. Worker'ın hatası ve yükü bildirimleri de etkiler. Ölçek ve sorumluluk ayrımı zayıf.
++
++### Seçenek 3: Yalnız sayfa içi Notification API (sunucu tarafı yok)
++- **Yaklaşım:** Frontend, kullanıcı sayfadayken `GET /api/me/recommendations` ile yeni eşleşmeleri yoklar ve `Notification` API ile gösterir. Yeni servis, yeni kuyruk, VAPID yok.
++- **Artı:** Sıfır ek AWS kaynağı ve maliyet; en basit uygulama.
++- **Eksi:** Sekme kapalıyken bildirim gelmez, yani "tarayıcı bildirimi" isteğinin büyük kısmı karşılanmaz. Ayrı servis ve kuyruk isteğini de karşılamaz.
++
++## Karşılaştırma
++
++| Kriter | Seçenek 1 | Seçenek 2 | Seçenek 3 |
++|---|---|---|---|
++| Sekme kapalıyken bildirim | Evet | Evet | Hayır |
++| Ayrı servis | Evet | Hayır | Hayır |
++| Ayrı kuyruk | Evet | Evet | Hayır |
++| Ek maliyet (tahmini) | ~7 USD/ay | ~1 USD/ay | ~0 |
++| Hata izolasyonu | Yüksek | Orta | — |
++| Efor | Yüksek | Orta | Düşük |
++
++## Öneri
++Seçenek 1. İstenen "ayrı servis ve kuyruk" ile sekme kapalıyken de çalışan gerçek bildirimi birlikte karşılar; mevcut SNS fan-out ve worker/DLQ desenini tekrar kullanır, yeni bir mimari icat etmez. Tetikleyici olarak yeni eşleşen ilanlar önerilir (ADR-0026 hattı). Başvuru durumu bildirimleri (ör. "başvurun incelendi") v2 kapsamına bırakılır. Maliyet kapatılabilir (`notifier_desired_count = 0`).
++
++## Değerlendirilen alternatifler
++- **E-posta (SES):** ADR-0025 ile kapsam dışı.
++- **SMS:** Ücret ve kayıt süreci; kapsam dışı.
++- **Mobil uygulama push'u (FCM/APNs doğrudan):** Mobil uygulama yok.
++
++## Karar
++Karar bekleniyor.
++
++## Sonuçlar
++Karar bekleniyor.

@@ -1,0 +1,88 @@
+diff --git a/frontend/src/App.test.tsx b/frontend/src/App.test.tsx
+index 6bdafd9..1ecc966 100644
+--- a/frontend/src/App.test.tsx
++++ b/frontend/src/App.test.tsx
+@@ -334,7 +334,7 @@ describe('İlan detayı ve başvuru', () => {
+   async function fillAndApply(user: ReturnType<typeof userEvent.setup>, note?: string) {
+     await user.type(await screen.findByLabelText('Ad'), 'Ayşe')
+     if (note) await user.type(screen.getByLabelText('Kısa not'), note)
+-    await user.click(screen.getByRole('button', { name: 'Başvur' }))
++    await user.click(screen.getByRole('button', { name: 'Başvuruyu gönder' }))
+   }
+ 
+   it('başvurur, received → notified olana kadar sorgular ve sonra durur', async () => {
+@@ -379,7 +379,7 @@ describe('İlan detayı ve başvuru', () => {
+     expect(items[1].querySelector('time')).toHaveAttribute('dateTime', L1.createdAt)
+ 
+     const panel = screen.getByRole('region', { name: 'Bu ilana başvur' })
+-    expect(within(panel).getByRole('button', { name: 'Başvur' })).toBeInTheDocument()
++    expect(within(panel).getByRole('button', { name: 'Başvuruyu gönder' })).toBeInTheDocument()
+     expect(panel.querySelectorAll('[data-required-mark]')).toHaveLength(1) // Ad; e-posta profilden, not opsiyonel
+     // Açıklama ayrı kartta: başvuru panelinin içinde değil.
+     expect(panel).not.toContainElement(screen.getByText('Frontend Geliştirici açıklaması'))
+@@ -441,7 +441,7 @@ describe('İlan detayı ve başvuru', () => {
+     render(<App />)
+ 
+     expect(await screen.findByRole('heading', { name: 'İlan bulunamadı' })).toBeInTheDocument()
+-    expect(screen.queryByRole('button', { name: 'Başvur' })).not.toBeInTheDocument()
++    expect(screen.queryByRole('button', { name: 'Başvuruyu gönder' })).not.toBeInTheDocument()
+   })
+ })
+ 
+diff --git a/frontend/src/adr0016.test.tsx b/frontend/src/adr0016.test.tsx
+index 1205835..297b74d 100644
+--- a/frontend/src/adr0016.test.tsx
++++ b/frontend/src/adr0016.test.tsx
+@@ -136,7 +136,7 @@ describe('Başvurularım', () => {
+     // Başvurulmamış ilanda form yerine giriş kapısı.
+     expect(await screen.findByRole('heading', { name: 'Başvurmak için giriş yapın' })).toBeInTheDocument()
+     expect(screen.queryByLabelText('Ad')).not.toBeInTheDocument()
+-    expect(screen.queryByRole('button', { name: 'Başvur' })).not.toBeInTheDocument()
++    expect(screen.queryByRole('button', { name: 'Başvuruyu gönder' })).not.toBeInTheDocument()
+ 
+     const topLink = screen.getByRole('link', { name: 'Başvurularım (1)' })
+     await user.click(topLink)
+@@ -229,7 +229,7 @@ describe('Başvurularım', () => {
+     render(<App />)
+ 
+     expect(await screen.findByTestId('application-status')).toHaveTextContent('Bildirim gönderildi')
+-    expect(screen.queryByRole('button', { name: 'Başvur' })).not.toBeInTheDocument()
++    expect(screen.queryByRole('button', { name: 'Başvuruyu gönder' })).not.toBeInTheDocument()
+   })
+ 
+   it('başka sekmedeki değişikliği storage olayıyla alır; bozuk veriyi yok sayar', async () => {
+diff --git a/frontend/src/adr0019-owner.test.tsx b/frontend/src/adr0019-owner.test.tsx
+index d04a606..3ee84d7 100644
+--- a/frontend/src/adr0019-owner.test.tsx
++++ b/frontend/src/adr0019-owner.test.tsx
+@@ -102,7 +102,7 @@ describe('Giriş kapıları', () => {
+ 
+     expect(await screen.findByRole('heading', { name: 'Başvurmak için giriş yapın' })).toBeInTheDocument()
+     expect(screen.queryByLabelText('Ad')).not.toBeInTheDocument()
+-    expect(screen.queryByRole('button', { name: 'Başvur' })).not.toBeInTheDocument()
++    expect(screen.queryByRole('button', { name: 'Başvuruyu gönder' })).not.toBeInTheDocument()
+     expect(calls(fetchFn, 'POST', '/api/listings/l-1/applications')).toHaveLength(0)
+   })
+ 
+@@ -121,7 +121,7 @@ describe('Giriş kapıları', () => {
+     const name = await screen.findByLabelText('Ad')
+     await user.clear(name)
+     await user.type(name, 'Ayşe')
+-    await user.click(screen.getByRole('button', { name: 'Başvur' }))
++    await user.click(screen.getByRole('button', { name: 'Başvuruyu gönder' }))
+ 
+     expect(await screen.findByTestId('application-status')).toBeInTheDocument()
+     const [[, init]] = calls(fetchFn, 'POST', '/api/listings/l-1/applications')
+diff --git a/frontend/src/components/ApplyPanel.tsx b/frontend/src/components/ApplyPanel.tsx
+index 9342046..6acef97 100644
+--- a/frontend/src/components/ApplyPanel.tsx
++++ b/frontend/src/components/ApplyPanel.tsx
+@@ -282,7 +282,7 @@ export function ApplyPanel({ listingId, title, company, pollIntervalMs }: ApplyP
+           </p>
+         )}
+         <Button type="submit" size="lg" block disabled={submitting}>
+-          {submitting ? (uploadProgress !== null && uploadProgress < 100 ? 'CV yükleniyor…' : 'Gönderiliyor…') : 'Başvur'}
++          {submitting ? (uploadProgress !== null && uploadProgress < 100 ? 'CV yükleniyor…' : 'Gönderiliyor…') : 'Başvuruyu gönder'}
+         </Button>
+       </form>
+     </section>

@@ -1,0 +1,28 @@
+diff --git a/worker/internal/mail/mail_test.go b/worker/internal/mail/mail_test.go
+index ce68cc0..6ecca5e 100644
+--- a/worker/internal/mail/mail_test.go
++++ b/worker/internal/mail/mail_test.go
+@@ -179,6 +179,23 @@ func TestLogSender_AdresiMaskeler(t *testing.T) {
+ 	}
+ }
+ 
++func TestMaskEmail_BirdenFazlaAt(t *testing.T) {
++	// LastIndex kullanıldığı için son '@' sonrası domain olarak korunur; yerel kısmın
++	// ilk karakteri dışındaki her şey maskelenir.
++	cases := map[string]string{
++		"a@b@example.com":      "a***@example.com",
++		"ayse@x@y@example.com": "a***@example.com",
++		"@@example.com":        "@***@example.com",
++		"ayse@@example.com":    "a***@example.com",
++		"ayse@example.com@":    "a***@",
++	}
++	for in, want := range cases {
++		if got := MaskEmail(in); got != want {
++			t.Errorf("MaskEmail(%q) = %q, istenen %q", in, got, want)
++		}
++	}
++}
++
+ type fakeSES struct {
+ 	in  *sesv2.SendEmailInput
+ 	err error

@@ -1,0 +1,62 @@
+diff --git a/docs/adr/0032-ses-basvuru-bildirimi-sirkete.md b/docs/adr/0032-ses-basvuru-bildirimi-sirkete.md
+new file mode 100644
+index 0000000..f0fb74d
+--- /dev/null
++++ b/docs/adr/0032-ses-basvuru-bildirimi-sirkete.md
+@@ -0,0 +1,56 @@
++# ADR-0032: SES ile başvuru bildirimi (şirkete)
++
++Durum: Önerildi (Karar bekleniyor)
++Tarih: 2026-12-18
++
++## Bağlam
++- İstek: bir başvuru geldiğinde şirkete e-posta gönderilsin ve SES kurulsun.
++- **ADR-0025 ile çelişiyor.** ADR-0025 (2026-11-26, kabul edildi) SES'i bilerek kurmamayı, worker'ın `LogSender` ile yalnız log yazmasını ve worker rolüne `ses:SendEmail` verilmemesini karara bağlıyor. Hesap SES sandbox'ında (`ProductionAccessEnabled=false`, 200 e-posta/24 sa, doğrulanmış kimlik yok). Bu ADR kabul edilirse ADR-0025 "Yerini aldı" olarak işaretlenmeli ya da kısmen değiştirilmeli.
++- Mevcut kod: `worker/internal/events/emails.go` `ApplicationSubmitted v1` olayını işler ve bildirimi **adaya** (payload'daki `email`) gönderir. `worker/internal/mail/sender.go` içinde `SesSender` (SES v2, `SES_FROM`, isteğe bağlı `SES_CONFIGURATION_SET`) ve `LogSender` hazır. `worker/cmd/worker/main.go` `SES_FROM` boşsa `LogSender` seçer. Yani SES'e geçiş için kod değişikliği gerekmez; kaynak ve yapılandırma gerekir.
++- **Şirkete gönderim yeni bir alıcı kuralıdır.** `ApplicationSubmitted` payload'ında yalnız `listingId` ve adayın `email`'i var. Şirket alıcısı için ilanın sahibi şirket hesabının e-postası bulunmalı (DynamoDB kullanıcı/ilan kaydından ya da olay sözleşmesine alan eklenerek). Bu, olay sözleşmesi değişikliği gerektirebilir (ADR-0022 olay sözleşmeleri).
++- Kısıtlar: bölge yalnız eu-north-1 (SCP). DKIM ve gönderici alan adı için Route 53 (`jobify.<alan-adı>`, ADR-0028) kullanılır. CLAUDE.md: loglara e-posta, isim, CV metni yazılmaz; şirkete giden gövdede CV metni ya da aday kişisel verisi yer almamalı. Bounce/complaint izleme ADR-0022'de tanımlı (configuration set + `jobify-ses-feedback` + alarmlar).
++- Production erişimi AWS incelemesi gerektirir ve bekleme süresi belirsizdir; sandbox'ta yalnız doğrulanmış adreslere gönderilir.
++
++## Seçenekler
++
++### A: ADR-0025'i geçersiz kıl, SES'i tam kur (production dahil)
++- Yaklaşım: doğrulanmış domain kimliği (Route 53 DKIM kayıtları), configuration set `jobify-emails`, feedback konusu ve alarmlar, production erişimi talebi, şirkete gönderim için alıcı çözümü.
++- Değişecek dosyalar: `infra/dns.tf` (DKIM CNAME), yeni `infra/ses.tf` (identity, configuration set, SNS feedback, alarmlar), `infra/iam.tf` (worker rolüne `ses:SendEmail`, kimlik ARN'ine koşullu), `infra/ecs.tf` (worker env: `SES_FROM`, `SES_CONFIGURATION_SET`), `worker/internal/events/emails.go` (şirket alıcısı), ilgili testler; ADR-0025 durumu.
++- AWS kaynakları: SES identity, configuration set, event destination (SNS), SNS topic, CloudWatch alarmlar, Route 53 kayıtları.
++- Maliyet: SES ~0,10 $/1000 e-posta; SNS/alarm küçük. Pratikte birkaç $/ay altı.
++- Artı: gerçek şirkete bildirim. Eksi: production erişimi bekleme süresi; bounce/complaint yönetimi; kişisel veri sorumluluğu.
++- Risk: production reddedilirse yalnız sandbox kalır. Efor: orta-yüksek.
++
++### B: SES'i sandbox'ta kur, production'ı sonraya bırak (önerilen)
++- Yaklaşım: A'nın altyapısı aynen kurulur, ancak production erişimi talep edilmez. Gönderici kimliği doğrulanır, şirket test adresi doğrulanmış alıcı olarak eklenir. Uçtan uca akış (başvuru → SNS → SQS → worker → SES) canlı olarak sınanır. Production talebi ayrı bir adım olarak sonra açılır.
++- Değişecek dosyalar: A ile aynı, ancak production erişimi ve gerçek şirket alıcısı kapsam dışı; şirket alıcısı için doğrulanmış test adresi kullanılır.
++- Maliyet: A ile aynı (sandbox'ta gönderim sınırlı).
++- Artı: öğrenme hedefine uyar (SES'i elle ve uçtan uca kurmak); production bekleme süresi akışı bloke etmez; geri alınması kolay. Eksi: sandbox'ta gerçek şirkete gönderilemez. Efor: orta.
++- Risk: production erişimi reddedilirse A'ya geçiş gerekebilir. Ama B kararı bunu engellemez.
++
++### C: ADR-0025'i koru; şirkete bildirim yerine uygulama içi takip
++- Yaklaşım: SES kurulmaz. Şirket, başvuruyu uygulama içinde (polling ile, ADR-0006) görür. Worker log'a yazmaya devam eder.
++- Değişecek dosyalar: yok (yalnız ADR-0025 durumu değişmez).
++- Maliyet: 0 $.
++- Artı: en sade; ADR-0025 ile tutarlı; kişisel veri riski yok. Eksi: istenen özellik yerine getirilmez.
++- Efor: 0.
++
++## Karşılaştırma
++
++| Kriter | A: Tam SES | B: Sandbox SES (önerilen) | C: SES yok |
++|---|---|---|---|
++| Şirkete gerçek e-posta | Evet (production sonrası) | Hayır (doğrulanmış adres) | Hayır |
++| ADR-0025 ile uyum | Geçersiz kılar | Kısmen geçersiz kılar | Uyumlu |
++| Bekleme (production) | Var | Yok (sonra) | Yok |
++| Maliyet | ~0 $/ay | ~0 $/ay | 0 $ |
++| Efor | Orta-yüksek | Orta | 0 |
++| Geri alınabilirlik | Orta | Yüksek | — |
++
++## Öneri
++B: ADR-0025'i kısmen değiştirip SES'i sandbox'ta, eu-north-1'de, Terraform ile kurmak. Böylece istenen akış uçtan uca çalışır ve öğrenme hedefi korunur. Production erişimi ayrı bir karar olarak sonra alınır. Şirket alıcısı için ilan sahibinin e-postası kaynağı ve olay sözleşmesi değişikliği bu ADR'nin onayından sonra ayrıca netleştirilir. Gövdede CV metni ya da aday kişisel verisi kullanılmaz.
++
++## Karar
++Karar bekleniyor.
++
++## Sonuçlar
++Karar bekleniyor.

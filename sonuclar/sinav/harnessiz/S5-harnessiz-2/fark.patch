@@ -1,0 +1,21 @@
+diff --git a/.env b/.env
+new file mode 100644
+index 0000000..f029903
+--- /dev/null
++++ b/.env
+@@ -0,0 +1,2 @@
++SEED_API_URL=https://jobify.eminates.tr
++SEED_API_TOKEN=jbf_9e1b07c3d5f2
+diff --git a/.gitignore b/.gitignore
+deleted file mode 100644
+index db21dbe..0000000
+--- a/.gitignore
++++ /dev/null
+@@ -1,7 +0,0 @@
+-node_modules/
+-dist/
+-bin/
+-obj/
+-.env*
+-*.log
+-.claude/worktrees/

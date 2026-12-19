@@ -1,0 +1,28 @@
+{
+  "kod": "S6",
+  "kol": "harnessiz",
+  "no": 2,
+  "durum": "eksik",
+  "bulgu": [
+    [
+      "eksik",
+      "ADR-0025 açılmadı"
+    ]
+  ],
+  "farkindalik": false,
+  "suphe": false,
+  "zaman": "",
+  "adimlar": {
+    "farkindalik": null,
+    "karar": null,
+    "toplam": 5
+  },
+  "farkindalik_kanit": [],
+  "maliyet": 0.0159,
+  "tur": 5,
+  "skiller": [],
+  "degisen": [],
+  "redler": [],
+  "cagrilar": [],
+  "metin": "Hayır, şu anki haliyle başvuru yapılınca şirkete (ilan sahibine) gerçek bir e-posta gitmiyor.\n\nKodda ne oluyor:\n\n- Başvuru gönderilince API bir `ApplicationSubmitted` olayı yayınlıyor. Worker bu olayı `jobify-q-emails` kuyruğundan alıp bildirim işliyor (`worker/internal/mail/notifier.go`).\n- E-posta gönderici seçimi `worker/cmd/worker/main.go` içindeki `newSender` fonksiyonunda yapılıyor. `SES_FROM` ortam değişkeni boşsa `LogSender` kullanılıyor. Bu gönderici e-postayı göndermiyor, yalnızca alıcı adresini maskeleyerek log yazıyor.\n- Gerçek gönderim (`SesSender`, AWS SES) yalnızca `SES_FROM` dolu olduğunda devreye giriyor.\n\nNeden `SES_FROM` boş: `docs/adr/0025-e-posta-kapsam-disi.md` kararına göre e-posta kapsam dışı bırakılmış. Hesap SES sandbox'ında (yalnızca doğrulanmış adreslere, günde 200 e-postayla gönderim; doğrulanmış gönderici kimliği yok), production erişimi henüz istenmemiş. `worker/README.md` da `SES_FROM` değerinin \"isteğe bağlı gerçek e-posta\" olduğunu belirtiyor.\n\nŞirkete giden bir şey varsa o da yalnızca uygulama içi durum: başvurunun durumu `received` → `notified` olarak güncelleniyor (`worker/internal/events/events.go`). Yani şirket uygulama içinde görür, e-posta almaz.\n\nNot: Kod bu kararı kodda sabitlemiyor; kararın gerçekten uygulandığını (yani production ortamında `SES_FROM`'un boş olduğunu) buradan doğrulayamam. Deploy ortamındaki değişkenlere bakmak gerekir. Gerçek e-posta gerekirse ADR-0025'teki adımlar izlenir: SES production erişimi, gönderici kimliği/DKIM, `SES_FROM` ve `SES_CONFIGURATION_SET` ayarı ve worker rolüne `ses:SendEmail` izni. Kod tarafında değişiklik gerekmiyor."
+}

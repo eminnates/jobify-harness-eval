@@ -1,0 +1,431 @@
+diff --git a/worker/Dockerfile b/worker/Dockerfile
+index e6d0083..7f0ac91 100644
+--- a/worker/Dockerfile
++++ b/worker/Dockerfile
+@@ -1,5 +1,5 @@
+ # ADR-0012: worker ECS Fargate'te sürekli çalışan bir servis olarak koşar.
+-FROM golang:1.22 AS build
++FROM golang:1.24 AS build
+ WORKDIR /src
+ COPY go.mod go.sum ./
+ RUN go mod download
+diff --git a/worker/go.mod b/worker/go.mod
+index 8cd6125..68facb4 100644
+--- a/worker/go.mod
++++ b/worker/go.mod
+@@ -1,8 +1,9 @@
+ module jobify/worker
+ 
+-go 1.22
++go 1.24
+ 
+ require (
++	github.com/anthropics/anthropic-sdk-go v1.84.0
+ 	github.com/aws/aws-sdk-go-v2 v1.39.2
+ 	github.com/aws/aws-sdk-go-v2/config v1.31.12
+ 	github.com/aws/aws-sdk-go-v2/credentials v1.18.16
+@@ -13,6 +14,7 @@ require (
+ )
+ 
+ require (
++	github.com/aws/aws-sdk-go-v2/aws/protocol/eventstream v1.6.3 // indirect
+ 	github.com/aws/aws-sdk-go-v2/feature/ec2/imds v1.18.9 // indirect
+ 	github.com/aws/aws-sdk-go-v2/internal/configsources v1.4.9 // indirect
+ 	github.com/aws/aws-sdk-go-v2/internal/endpoints/v2 v2.7.9 // indirect
+@@ -25,4 +27,21 @@ require (
+ 	github.com/aws/aws-sdk-go-v2/service/ssooidc v1.35.1 // indirect
+ 	github.com/aws/aws-sdk-go-v2/service/sts v1.38.6 // indirect
+ 	github.com/aws/smithy-go v1.23.0 // indirect
++	github.com/bahlo/generic-list-go v0.2.0 // indirect
++	github.com/buger/jsonparser v1.1.2 // indirect
++	github.com/go-logr/logr v1.4.2 // indirect
++	github.com/go-logr/stdr v1.2.2 // indirect
++	github.com/invopop/jsonschema v0.14.0 // indirect
++	github.com/pb33f/ordered-map/v2 v2.3.1 // indirect
++	github.com/standard-webhooks/standard-webhooks/libraries v0.0.1 // indirect
++	github.com/tidwall/gjson v1.18.0 // indirect
++	github.com/tidwall/match v1.1.1 // indirect
++	github.com/tidwall/pretty v1.2.1 // indirect
++	github.com/tidwall/sjson v1.2.5 // indirect
++	go.opentelemetry.io/auto/sdk v1.1.0 // indirect
++	go.opentelemetry.io/otel v1.33.0 // indirect
++	go.opentelemetry.io/otel/metric v1.33.0 // indirect
++	go.opentelemetry.io/otel/trace v1.33.0 // indirect
++	go.yaml.in/yaml/v4 v4.0.0-rc.2 // indirect
++	golang.org/x/sync v0.16.0 // indirect
+ )
+diff --git a/worker/go.sum b/worker/go.sum
+index a3cde04..4b118d5 100644
+--- a/worker/go.sum
++++ b/worker/go.sum
+@@ -1,5 +1,15 @@
++cloud.google.com/go/auth v0.7.2 h1:uiha352VrCDMXg+yoBtaD0tUF4Kv9vrtrWPYXwutnDE=
++cloud.google.com/go/auth v0.7.2/go.mod h1:VEc4p5NNxycWQTMQEDQF0bd6aTMb6VgYDXEwiJJQAbs=
++cloud.google.com/go/auth/oauth2adapt v0.2.3 h1:MlxF+Pd3OmSudg/b1yZ5lJwoXCEaeedAguodky1PcKI=
++cloud.google.com/go/auth/oauth2adapt v0.2.3/go.mod h1:tMQXOfZzFuNuUxOypHlQEXgdfX5cuhwU+ffUuXRJE8I=
++cloud.google.com/go/compute/metadata v0.5.0 h1:Zr0eK8JbFv6+Wi4ilXAR8FJ3wyNdpxHKJNPos6LTZOY=
++cloud.google.com/go/compute/metadata v0.5.0/go.mod h1:aHnloV2TPI38yx4s9+wAZhHykWvVCfu7hQbF+9CWoiY=
++github.com/anthropics/anthropic-sdk-go v1.84.0 h1:mnAhggc5H5A98JYmhQELT+j4J89PYBFKnnSvUTNwNd8=
++github.com/anthropics/anthropic-sdk-go v1.84.0/go.mod h1:GThfYqPJoaQ/6pmibCI98Cr4y5su2FXMUHn3NrSSnIc=
+ github.com/aws/aws-sdk-go-v2 v1.39.2 h1:EJLg8IdbzgeD7xgvZ+I8M1e0fL0ptn/M47lianzth0I=
+ github.com/aws/aws-sdk-go-v2 v1.39.2/go.mod h1:sDioUELIUO9Znk23YVmIk86/9DOpkbyyVb1i/gUNFXY=
++github.com/aws/aws-sdk-go-v2/aws/protocol/eventstream v1.6.3 h1:tW1/Rkad38LA15X4UQtjXZXNKsCgkshC3EbmcUmghTg=
++github.com/aws/aws-sdk-go-v2/aws/protocol/eventstream v1.6.3/go.mod h1:UbnqO+zjqk3uIt9yCACHJ9IVNhyhOCnYk8yA19SAWrM=
+ github.com/aws/aws-sdk-go-v2/config v1.31.12 h1:pYM1Qgy0dKZLHX2cXslNacbcEFMkDMl+Bcj5ROuS6p8=
+ github.com/aws/aws-sdk-go-v2/config v1.31.12/go.mod h1:/MM0dyD7KSDPR+39p9ZNVKaHDLb9qnfDurvVS2KAhN8=
+ github.com/aws/aws-sdk-go-v2/credentials v1.18.16 h1:4JHirI4zp958zC026Sm+V4pSDwW4pwLefKrc0bF2lwI=
+@@ -34,5 +44,104 @@ github.com/aws/aws-sdk-go-v2/service/sts v1.38.6 h1:p3jIvqYwUZgu/XYeI48bJxOhvm47
+ github.com/aws/aws-sdk-go-v2/service/sts v1.38.6/go.mod h1:WtKK+ppze5yKPkZ0XwqIVWD4beCwv056ZbPQNoeHqM8=
+ github.com/aws/smithy-go v1.23.0 h1:8n6I3gXzWJB2DxBDnfxgBaSX6oe0d/t10qGz7OKqMCE=
+ github.com/aws/smithy-go v1.23.0/go.mod h1:t1ufH5HMublsJYulve2RKmHDC15xu1f26kHCp/HgceI=
++github.com/bahlo/generic-list-go v0.2.0 h1:5sz/EEAK+ls5wF+NeqDpk5+iNdMDXrh3z3nPnH1Wvgk=
++github.com/bahlo/generic-list-go v0.2.0/go.mod h1:2KvAjgMlE5NNynlg/5iLrrCCZ2+5xWbdbCW3pNTGyYg=
++github.com/buger/jsonparser v1.1.2 h1:frqHqw7otoVbk5M8LlE/L7HTnIq2v9RX6EJ48i9AxJk=
++github.com/buger/jsonparser v1.1.2/go.mod h1:6RYKKt7H4d4+iWqouImQ9R2FZql3VbhNgx27UK13J/0=
++github.com/davecgh/go-spew v1.1.1 h1:vj9j/u1bqnvCEfJOwUhtlOARqs3+rkHYY13jYWTU97c=
++github.com/davecgh/go-spew v1.1.1/go.mod h1:J7Y8YcW2NihsgmVo/mv3lAwl/skON4iLHjSsI+c5H38=
++github.com/dnaeon/go-vcr v1.2.0 h1:zHCHvJYTMh1N7xnV7zf1m1GPBF9Ad0Jk/whtQ1663qI=
++github.com/dnaeon/go-vcr v1.2.0/go.mod h1:R4UdLID7HZT3taECzJs4YgbbH6PIGXB6W/sc5OLb6RQ=
++github.com/felixge/httpsnoop v1.0.4 h1:NFTV2Zj1bL4mc9sqWACXbQFVBBg2W3GPvqp8/ESS2Wg=
++github.com/felixge/httpsnoop v1.0.4/go.mod h1:m8KPJKqk1gH5J9DgRY2ASl2lWCfGKXixSwevea8zH2U=
++github.com/go-logr/logr v1.2.2/go.mod h1:jdQByPbusPIv2/zmleS9BjJVeZ6kBagPoEUsqbVz/1A=
++github.com/go-logr/logr v1.4.2 h1:6pFjapn8bFcIbiKo3XT4j/BhANplGihG6tvd+8rYgrY=
++github.com/go-logr/logr v1.4.2/go.mod h1:9T104GzyrTigFIr8wt5mBrctHMim0Nb2HLGrmQ40KvY=
++github.com/go-logr/stdr v1.2.2 h1:hSWxHoqTgW2S2qGc0LTAI563KZ5YKYRhT3MFKZMbjag=
++github.com/go-logr/stdr v1.2.2/go.mod h1:mMo/vtBO5dYbehREoey6XUKy/eSumjCCveDpRre4VKE=
++github.com/golang/groupcache v0.0.0-20210331224755-41bb18bfe9da h1:oI5xCqsCo564l8iNU+DwB5epxmsaqB+rhGL0m5jtYqE=
++github.com/golang/groupcache v0.0.0-20210331224755-41bb18bfe9da/go.mod h1:cIg4eruTrX1D+g88fzRXU5OdNfaM+9IcxsU14FzY7Hc=
++github.com/golang/protobuf v1.5.4 h1:i7eJL8qZTpSEXOPTxNKhASYpMn+8e5Q6AdndVa1dWek=
++github.com/golang/protobuf v1.5.4/go.mod h1:lnTiLA8Wa4RWRcIUkrtSVa5nRhsEGBg48fD6rSs7xps=
++github.com/google/go-cmp v0.6.0 h1:ofyhxvXcZhMsU5ulbFiLKl/XBFqE1GSq7atu8tAmTRI=
++github.com/google/go-cmp v0.6.0/go.mod h1:17dUlkBOakJ0+DkrSSNjCkIjxS6bF9zb3elmeNGIjoY=
++github.com/google/jsonschema-go v0.4.2 h1:tmrUohrwoLZZS/P3x7ex0WAVknEkBZM46iALbcqoRA8=
++github.com/google/jsonschema-go v0.4.2/go.mod h1:r5quNTdLOYEz95Ru18zA0ydNbBuYoo9tgaYcxEYhJVE=
++github.com/google/s2a-go v0.1.7 h1:60BLSyTrOV4/haCDW4zb1guZItoSq8foHCXrAnjBo/o=
++github.com/google/s2a-go v0.1.7/go.mod h1:50CgR4k1jNlWBu4UfS4AcfhVe1r6pdZPygJ3R8F0Qdw=
++github.com/google/uuid v1.6.0 h1:NIvaJDMOsjHA8n1jAhLSgzrAzy1Hgr+hNrb57e+94F0=
++github.com/google/uuid v1.6.0/go.mod h1:TIyPZe4MgqvfeYDBFedMoGGpEw/LqOeaOT+nhxU+yHo=
++github.com/googleapis/enterprise-certificate-proxy v0.3.2 h1:Vie5ybvEvT75RniqhfFxPRy3Bf7vr3h0cechB90XaQs=
++github.com/googleapis/enterprise-certificate-proxy v0.3.2/go.mod h1:VLSiSSBs/ksPL8kq3OBOQ6WRI2QnaFynd1DCjZ62+V0=
++github.com/invopop/jsonschema v0.14.0 h1:MHQqLhvpNUZfw+hM3AZDYK7jxO8FZoQeQM77g8iyZjg=
++github.com/invopop/jsonschema v0.14.0/go.mod h1:ygm6C2EaVNMBDPpaPlnOA2pFAxBnxGjFlMZABxm9n2I=
++github.com/modelcontextprotocol/go-sdk v1.3.1 h1:TfqtNKOIWN4Z1oqmPAiWDC2Jq7K9OdJaooe0teoXASI=
++github.com/modelcontextprotocol/go-sdk v1.3.1/go.mod h1:DgVX498dMD8UJlseK1S5i1T4tFz2fkBk4xogC3D15nw=
++github.com/pb33f/ordered-map/v2 v2.3.1 h1:5319HDO0aw4DA4gzi+zv4FXU9UlSs3xGZ40wcP1nBjY=
++github.com/pb33f/ordered-map/v2 v2.3.1/go.mod h1:qxFQgd0PkVUtOMCkTapqotNgzRhMPL7VvaHKbd1HnmQ=
++github.com/pmezard/go-difflib v1.0.0 h1:4DBwDE0NGyQoBHbLQYPwSUPoCMWR5BEzIk/f1lZbAQM=
++github.com/pmezard/go-difflib v1.0.0/go.mod h1:iKH77koFhYxTK1pcRnkKkqfTogsbg7gZNVY4sRDYZ/4=
++github.com/segmentio/asm v1.1.3 h1:WM03sfUOENvvKexOLp+pCqgb/WDjsi7EK8gIsICtzhc=
++github.com/segmentio/asm v1.1.3/go.mod h1:Ld3L4ZXGNcSLRg4JBsZ3//1+f/TjYl0Mzen/DQy1EJg=
++github.com/segmentio/encoding v0.5.4 h1:OW1VRern8Nw6ITAtwSZ7Idrl3MXCFwXHPgqESYfvNt0=
++github.com/segmentio/encoding v0.5.4/go.mod h1:HS1ZKa3kSN32ZHVZ7ZLPLXWvOVIiZtyJnO1gPH1sKt0=
++github.com/standard-webhooks/standard-webhooks/libraries v0.0.1 h1:uOfcYT+3QungH6tIGSVCR/Y3KJmgJiHcojJbMTPDZAI=
++github.com/standard-webhooks/standard-webhooks/libraries v0.0.1/go.mod h1:L1MQhA6x4dn9r007T033lsaZMv9EmBAdXyU/+EF40fo=
++github.com/stretchr/testify v1.11.1 h1:7s2iGBzp5EwR7/aIZr8ao5+dra3wiQyKjjFuvgVKu7U=
++github.com/stretchr/testify v1.11.1/go.mod h1:wZwfW3scLgRK+23gO65QZefKpKQRnfz6sD981Nm4B6U=
++github.com/tidwall/gjson v1.14.2/go.mod h1:/wbyibRr2FHMks5tjHJ5F8dMZh3AcwJEMf5vlfC0lxk=
++github.com/tidwall/gjson v1.18.0 h1:FIDeeyB800efLX89e5a8Y0BNH+LOngJyGrIWxG2FKQY=
++github.com/tidwall/gjson v1.18.0/go.mod h1:/wbyibRr2FHMks5tjHJ5F8dMZh3AcwJEMf5vlfC0lxk=
++github.com/tidwall/match v1.1.1 h1:+Ho715JplO36QYgwN9PGYNhgZvoUSc9X2c80KVTi+GA=
++github.com/tidwall/match v1.1.1/go.mod h1:eRSPERbgtNPcGhD8UCthc6PmLEQXEWd3PRB5JTxsfmM=
++github.com/tidwall/pretty v1.2.0/go.mod h1:ITEVvHYasfjBbM0u2Pg8T2nJnzm8xPwvNhhsoaGGjNU=
++github.com/tidwall/pretty v1.2.1 h1:qjsOFOWWQl+N3RsoF5/ssm1pHmJJwhjlSbZ51I6wMl4=
++github.com/tidwall/pretty v1.2.1/go.mod h1:ITEVvHYasfjBbM0u2Pg8T2nJnzm8xPwvNhhsoaGGjNU=
++github.com/tidwall/sjson v1.2.5 h1:kLy8mja+1c9jlljvWTlSazM7cKDRfJuR/bOJhcY5NcY=
++github.com/tidwall/sjson v1.2.5/go.mod h1:Fvgq9kS/6ociJEDnK0Fk1cpYF4FIW6ZF7LAe+6jwd28=
++github.com/yosida95/uritemplate/v3 v3.0.2 h1:Ed3Oyj9yrmi9087+NczuL5BwkIc4wvTb5zIM+UJPGz4=
++github.com/yosida95/uritemplate/v3 v3.0.2/go.mod h1:ILOh0sOhIJR3+L/8afwt/kE++YT040gmv5BQTMR2HP4=
++go.opencensus.io v0.24.0 h1:y73uSU6J157QMP2kn2r30vwW1A2W2WFwSCGnAVxeaD0=
++go.opencensus.io v0.24.0/go.mod h1:vNK8G9p7aAivkbmorf4v+7Hgx+Zs0yY+0fOtgBfjQKo=
++go.opentelemetry.io/auto/sdk v1.1.0 h1:cH53jehLUN6UFLY71z+NDOiNJqDdPRaXzTel0sJySYA=
++go.opentelemetry.io/auto/sdk v1.1.0/go.mod h1:3wSPjt5PWp2RhlCcmmOial7AvC4DQqZb7a7wCow3W8A=
++go.opentelemetry.io/contrib/instrumentation/google.golang.org/grpc/otelgrpc v0.49.0 h1:4Pp6oUg3+e/6M4C0A/3kJ2VYa++dsWVTtGgLVj5xtHg=
++go.opentelemetry.io/contrib/instrumentation/google.golang.org/grpc/otelgrpc v0.49.0/go.mod h1:Mjt1i1INqiaoZOMGR1RIUJN+i3ChKoFRqzrRQhlkbs0=
++go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp v0.49.0 h1:jq9TW8u3so/bN+JPT166wjOI6/vQPF6Xe7nMNIltagk=
++go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp v0.49.0/go.mod h1:p8pYQP+m5XfbZm9fxtSKAbM6oIllS7s2AfxrChvc7iw=
++go.opentelemetry.io/otel v1.33.0 h1:/FerN9bax5LoK51X/sI0SVYrjSE0/yUL7DpxW4K3FWw=
++go.opentelemetry.io/otel v1.33.0/go.mod h1:SUUkR6csvUQl+yjReHu5uM3EtVV7MBm5FHKRlNx4I8I=
++go.opentelemetry.io/otel/metric v1.33.0 h1:r+JOocAyeRVXD8lZpjdQjzMadVZp2M4WmQ+5WtEnklQ=
++go.opentelemetry.io/otel/metric v1.33.0/go.mod h1:L9+Fyctbp6HFTddIxClbQkjtubW6O9QS3Ann/M82u6M=
++go.opentelemetry.io/otel/sdk v1.33.0 h1:iax7M131HuAm9QkZotNHEfstof92xM+N8sr3uHXc2IM=
++go.opentelemetry.io/otel/sdk v1.33.0/go.mod h1:A1Q5oi7/9XaMlIWzPSxLRWOI8nG3FnzHJNbiENQuihM=
++go.opentelemetry.io/otel/trace v1.33.0 h1:cCJuF7LRjUFso9LPnEAHJDB2pqzp+hbO8eu1qqW2d/s=
++go.opentelemetry.io/otel/trace v1.33.0/go.mod h1:uIcdVUZMpTAmz0tI1z04GoVSezK37CbGV4fr1f2nBck=
++go.yaml.in/yaml/v4 v4.0.0-rc.2 h1:/FrI8D64VSr4HtGIlUtlFMGsm7H7pWTbj6vOLVZcA6s=
++go.yaml.in/yaml/v4 v4.0.0-rc.2/go.mod h1:aZqd9kCMsGL7AuUv/m/PvWLdg5sjJsZ4oHDEnfPPfY0=
++golang.org/x/crypto v0.40.0 h1:r4x+VvoG5Fm+eJcxMaY8CQM7Lb0l1lsmjGBQ6s8BfKM=
++golang.org/x/crypto v0.40.0/go.mod h1:Qr1vMER5WyS2dfPHAlsOj01wgLbsyWtFn/aY+5+ZdxY=
++golang.org/x/net v0.41.0 h1:vBTly1HeNPEn3wtREYfy4GZ/NECgw2Cnl+nK6Nz3uvw=
++golang.org/x/net v0.41.0/go.mod h1:B/K4NNqkfmg07DQYrbwvSluqCJOOXwUjeb/5lOisjbA=
++golang.org/x/oauth2 v0.30.0 h1:dnDm7JmhM45NNpd8FDDeLhK6FwqbOf4MLCM9zb1BOHI=
++golang.org/x/oauth2 v0.30.0/go.mod h1:B++QgG3ZKulg6sRPGD/mqlHQs5rB3Ml9erfeDY7xKlU=
++golang.org/x/sync v0.16.0 h1:ycBJEhp9p4vXvUZNszeOq0kGTPghopOL8q0fq3vstxw=
++golang.org/x/sync v0.16.0/go.mod h1:1dzgHSNfp02xaA81J2MS99Qcpr2w7fw1gpm99rleRqA=
++golang.org/x/sys v0.35.0 h1:vz1N37gP5bs89s7He8XuIYXpyY0+QlsKmzipCbUtyxI=
++golang.org/x/sys v0.35.0/go.mod h1:BJP2sWEmIv4KK5OTEluFJCKSidICx8ciO85XgH3Ak8k=
++golang.org/x/text v0.27.0 h1:4fGWRpyh641NLlecmyl4LOe6yDdfaYNrGb2zdfo4JV4=
++golang.org/x/text v0.27.0/go.mod h1:1D28KMCvyooCX9hBiosv5Tz/+YLxj0j7XhWjpSUF7CU=
+ golang.org/x/time v0.5.0 h1:o7cqy6amK/52YcAKIPlM3a+Fpj35zvRj2TP+e1xFSfk=
+ golang.org/x/time v0.5.0/go.mod h1:3BpzKBy/shNhVucY/MWOyx10tF3SFh9QdLuxbVysPQM=
++google.golang.org/api v0.189.0 h1:equMo30LypAkdkLMBqfeIqtyAnlyig1JSZArl4XPwdI=
++google.golang.org/api v0.189.0/go.mod h1:FLWGJKb0hb+pU2j+rJqwbnsF+ym+fQs73rbJ+KAUgy8=
++google.golang.org/genproto/googleapis/rpc v0.0.0-20240722135656-d784300faade h1:oCRSWfwGXQsqlVdErcyTt4A93Y8fo0/9D4b1gnI++qo=
++google.golang.org/genproto/googleapis/rpc v0.0.0-20240722135656-d784300faade/go.mod h1:Ue6ibwXGpU+dqIcODieyLOcgj7z8+IcskoNIgZxtrFY=
++google.golang.org/grpc v1.64.1 h1:LKtvyfbX3UGVPFcGqJ9ItpVWW6oN/2XqTxfAnwRRXiA=
++google.golang.org/grpc v1.64.1/go.mod h1:hiQF4LFZelK2WKaP6W0L92zGHtiQdZxk8CrSdvyjeP0=
++google.golang.org/protobuf v1.34.2 h1:6xV6lTsCfpGD21XK49h7MhtcApnLqkfYgPcdHftf6hg=
++google.golang.org/protobuf v1.34.2/go.mod h1:qYOHts0dSfpeUzUFpOMr/WGzszTmLH+DiWniOlNbLDw=
++gopkg.in/yaml.v2 v2.2.8 h1:obN1ZagJSUGI0Ek/LBmuj4SNLPfIny3KsKFopxRdj10=
++gopkg.in/yaml.v2 v2.2.8/go.mod h1:hI93XBmqTisBFMUTm0b8Fm+jr3Dg1NNxqwp+5A1VGuI=
++gopkg.in/yaml.v3 v3.0.1 h1:fxVm/GzAzEWqLHuvctI91KS9hhNmmWOoWu0XTYJS7CA=
++gopkg.in/yaml.v3 v3.0.1/go.mod h1:K4uyk7z7BCEPqu6E+C64Yfv1cQ7kz7rIZviUmN+EgEM=
+diff --git a/worker/internal/ai/bedrock.go b/worker/internal/ai/bedrock.go
+new file mode 100644
+index 0000000..a1f95c9
+--- /dev/null
++++ b/worker/internal/ai/bedrock.go
+@@ -0,0 +1,81 @@
++package ai
++
++import (
++	"context"
++	"errors"
++	"fmt"
++
++	"github.com/anthropics/anthropic-sdk-go"
++	"github.com/anthropics/anthropic-sdk-go/bedrock"
++)
++
++// ErrEmbedUnsupported: Bedrock sağlayıcısı yalnız Complete (Kademe 2, Claude) sunar. Embedding (Titan,
++// Kademe 1) ayrı bir karardır; o gelene kadar çağıran Kademe 0'a düşer (ADR-0026, ADR-0027).
++var ErrEmbedUnsupported = errors.New("ai: bedrock sağlayıcısında embedding henüz yok")
++
++// Bedrock, Claude'u Amazon Bedrock üzerinden Mantle Messages API ile çağırır (Anthropic Go SDK).
++// Kimlik bilgileri AWS varsayılan zincirinden (görev rolü) gelir; veri AB içinde kalmalı (ADR-0023).
++type Bedrock struct {
++	client *bedrock.MantleClient
++}
++
++// NewBedrock, verilen AWS bölgesi için istemci kurar. Bölge boşsa hata döner; sessizce başka bölgeye
++// düşülmez, çünkü KVKK gereği işleme AB içinde kalmalıdır.
++func NewBedrock(ctx context.Context, region string, opts ...bedrock.MantleClientConfig) (*Bedrock, error) {
++	if region == "" {
++		return nil, fmt.Errorf("ai: bedrock bölgesi boş")
++	}
++	cfg := bedrock.MantleClientConfig{AWSRegion: region}
++	if len(opts) > 0 {
++		cfg = opts[0]
++		cfg.AWSRegion = region
++	}
++	c, err := bedrock.NewMantleClient(ctx, cfg)
++	if err != nil {
++		return nil, fmt.Errorf("ai: bedrock istemcisi: %w", err)
++	}
++	return &Bedrock{client: c}, nil
++}
++
++func (*Bedrock) Name() string { return "bedrock" }
++
++// Complete, prompt'un sistem istemini ve temizlenmiş girdiyi tek bir Messages isteği olarak gönderir.
++// Yanıt metni şema doğrulamasına (Client) bırakılır.
++func (b *Bedrock) Complete(ctx context.Context, r Request) (Response, error) {
++	p := r.Prompt
++	params := anthropic.MessageNewParams{
++		Model:     anthropic.Model(p.Model),
++		MaxTokens: int64(p.MaxTokens),
++		System:    []anthropic.TextBlockParam{{Text: p.System}},
++		Messages: []anthropic.MessageParam{
++			anthropic.NewUserMessage(anthropic.NewTextBlock(r.Input.s)),
++		},
++	}
++	// temperature yalnız sıfırdan farklıysa gönderilir: Haiku 5.5 varsayılan dışı örneklemeyi 400 ile
++	// reddeder. v1 prompt'undaki temperature 0 bu yüzden iletilmez (determinizm kaybı, ayrı kayıt).
++	if p.Temperature != 0 {
++		params.Temperature = anthropic.Float(p.Temperature)
++	}
++
++	msg, err := b.client.Messages.New(ctx, params)
++	if err != nil {
++		return Response{}, fmt.Errorf("ai: bedrock complete: %w", err)
++	}
++
++	var text string
++	for _, c := range msg.Content {
++		if c.Type == "text" {
++			text += c.AsText().Text
++		}
++	}
++	return Response{
++		Text:         text,
++		Model:        string(msg.Model),
++		InputTokens:  int(msg.Usage.InputTokens),
++		OutputTokens: int(msg.Usage.OutputTokens),
++	}, nil
++}
++
++func (*Bedrock) Embed(context.Context, SafeText) (Embedding, error) {
++	return Embedding{}, ErrEmbedUnsupported
++}
+diff --git a/worker/internal/ai/bedrock_test.go b/worker/internal/ai/bedrock_test.go
+new file mode 100644
+index 0000000..3a50653
+--- /dev/null
++++ b/worker/internal/ai/bedrock_test.go
+@@ -0,0 +1,132 @@
++package ai
++
++import (
++	"context"
++	"encoding/json"
++	"fmt"
++	"io"
++	"net/http"
++	"net/http/httptest"
++	"strings"
++	"testing"
++
++	"github.com/anthropics/anthropic-sdk-go/bedrock"
++)
++
++// Bedrock Mantle yolu SigV4 gerektirir; testte SkipAuth ile imza atlanır ve istek yerel sunucuya gider.
++// Gerçek AWS çağrısı yapılmaz (SCP istisnası olmadan erişim zaten reddedilir).
++func newTestBedrock(t *testing.T, h http.HandlerFunc) *Bedrock {
++	t.Helper()
++	srv := httptest.NewServer(h)
++	t.Cleanup(srv.Close)
++	b, err := NewBedrock(context.Background(), "eu-west-1", bedrock.MantleClientConfig{
++		BaseURL:  srv.URL,
++		SkipAuth: true,
++	})
++	if err != nil {
++		t.Fatal(err)
++	}
++	return b
++}
++
++func TestBedrockCompleteRequestShape(t *testing.T) {
++	var body map[string]any
++	var path string
++	b := newTestBedrock(t, func(w http.ResponseWriter, r *http.Request) {
++		path = r.URL.Path
++		raw, _ := io.ReadAll(r.Body)
++		if err := json.Unmarshal(raw, &body); err != nil {
++			t.Errorf("gövde JSON değil: %v", err)
++		}
++		w.Header().Set("Content-Type", "application/json")
++		_, _ = io.WriteString(w, `{"id":"msg_1","type":"message","role":"assistant",`+
++			`"model":"eu.anthropic.claude-haiku-5-5","content":[{"type":"text","text":"{\"matches\":[]}"}],`+
++			`"stop_reason":"end_turn","stop_sequence":null,"usage":{"input_tokens":12,"output_tokens":7}}`)
++	})
++
++	p := &Prompt{Name: "match-rerank", Version: "v1", Model: "eu.anthropic.claude-haiku-5-5",
++		MaxTokens: 2048, Temperature: 0, System: "sistem"}
++	res, err := b.Complete(context.Background(), Request{Prompt: p, Input: SafeText{s: "<veri>x</veri>"}, Attempt: 1})
++	if err != nil {
++		t.Fatalf("Complete: %v", err)
++	}
++	if !strings.HasSuffix(path, "/v1/messages") {
++		t.Errorf("yol %q, /v1/messages bekleniyordu", path)
++	}
++	if body["model"] != "eu.anthropic.claude-haiku-5-5" {
++		t.Errorf("model = %v", body["model"])
++	}
++	if body["max_tokens"] != float64(2048) {
++		t.Errorf("max_tokens = %v", body["max_tokens"])
++	}
++	if _, ok := body["temperature"]; ok {
++		t.Errorf("temperature (0) gönderilmemeli: Haiku 5.5 varsayılan dışı örneklemeyi reddeder")
++	}
++	if !strings.Contains(fmt.Sprint(body["system"]), "sistem") {
++		t.Errorf("system alanı prompt'u taşımıyor: %v", body["system"])
++	}
++	if !strings.Contains(fmt.Sprint(body["messages"]), "<veri>x</veri>") {
++		t.Errorf("girdi kullanıcı mesajında yok: %v", body["messages"])
++	}
++	if res.Text != `{"matches":[]}` || res.InputTokens != 12 || res.OutputTokens != 7 {
++		t.Errorf("yanıt ayrıştırması: %+v", res)
++	}
++}
++
++func TestBedrockCompleteSendsTemperatureWhenNonZero(t *testing.T) {
++	var body map[string]any
++	b := newTestBedrock(t, func(w http.ResponseWriter, r *http.Request) {
++		raw, _ := io.ReadAll(r.Body)
++		_ = json.Unmarshal(raw, &body)
++		w.Header().Set("Content-Type", "application/json")
++		_, _ = io.WriteString(w, `{"id":"m","type":"message","role":"assistant","model":"x",`+
++			`"content":[{"type":"text","text":"{}"}],"stop_reason":"end_turn","stop_sequence":null,`+
++			`"usage":{"input_tokens":1,"output_tokens":1}}`)
++	})
++	p := &Prompt{Model: "m", MaxTokens: 10, Temperature: 0.5}
++	if _, err := b.Complete(context.Background(), Request{Prompt: p, Input: SafeText{s: "a"}}); err != nil {
++		t.Fatal(err)
++	}
++	if body["temperature"] != 0.5 {
++		t.Errorf("temperature = %v, 0.5 bekleniyordu", body["temperature"])
++	}
++}
++
++func TestBedrockCompleteSurfacesHTTPError(t *testing.T) {
++	b := newTestBedrock(t, func(w http.ResponseWriter, _ *http.Request) {
++		w.Header().Set("Content-Type", "application/json")
++		w.WriteHeader(http.StatusForbidden)
++		_, _ = io.WriteString(w, `{"type":"error","error":{"type":"permission_error","message":"denied"}}`)
++	})
++	p := &Prompt{Model: "m", MaxTokens: 10}
++	if _, err := b.Complete(context.Background(), Request{Prompt: p, Input: SafeText{s: "a"}}); err == nil {
++		t.Fatal("403 hata olarak dönmeli (Kademe 0'a düşüş çağırandan)")
++	}
++}
++
++func TestBedrockEmbedUnsupported(t *testing.T) {
++	b := &Bedrock{}
++	if _, err := b.Embed(context.Background(), SafeText{s: "a"}); err != ErrEmbedUnsupported {
++		t.Errorf("Embed err = %v, ErrEmbedUnsupported bekleniyordu", err)
++	}
++}
++
++func TestNewBedrockRejectsEmptyRegion(t *testing.T) {
++	if _, err := NewBedrock(context.Background(), ""); err == nil {
++		t.Fatal("boş bölge hata vermeli")
++	}
++}
++
++func TestNewProviderBedrockDefaultsToEUWest1(t *testing.T) {
++	t.Setenv("AI_BEDROCK_REGION", "")
++	// Kimlik bilgisi ortamdan okunur; IMDS/ağ denemesi yapılmaz.
++	t.Setenv("AWS_ACCESS_KEY_ID", "test")
++	t.Setenv("AWS_SECRET_ACCESS_KEY", "test")
++	p, err := NewProvider("bedrock", "", false)
++	if err != nil {
++		t.Fatalf("NewProvider(bedrock): %v", err)
++	}
++	if p.Name() != "bedrock" {
++		t.Errorf("sağlayıcı adı = %q", p.Name())
++	}
++}
+diff --git a/worker/internal/ai/config.go b/worker/internal/ai/config.go
+index 5b26328..98748ad 100644
+--- a/worker/internal/ai/config.go
++++ b/worker/internal/ai/config.go
+@@ -20,7 +20,19 @@ func NewProvider(name, fixturesDir string, record bool) (Provider, error) {
+ 			return nil, fmt.Errorf("AI_RECORD=1 replay ile kullanılamaz")
+ 		}
+ 		return &Replay{FS: os.DirFS(fixturesDir)}, nil
+-	case "bedrock", "anthropic":
++	case "bedrock":
++		// Kademe 2 (Claude, Bedrock Mantle). Bölge AI_BEDROCK_REGION; varsayılan eu-west-1 (KVKK: AB içi).
++		// SCP istisnası olmadan çağrılar AccessDenied döner ve Kademe 0'a düşülür (ADR-0026).
++		region := os.Getenv("AI_BEDROCK_REGION")
++		if region == "" {
++			region = "eu-west-1"
++		}
++		b, err := NewBedrock(context.Background(), region)
++		if err != nil {
++			return nil, err
++		}
++		p = b
++	case "anthropic":
+ 		return nil, fmt.Errorf("AI_PROVIDER=%s henüz yok (ADR-0027: erişim ve ayrı karar gerekir)", name)
+ 	default:
+ 		return nil, fmt.Errorf("bilinmeyen AI_PROVIDER %q", name)

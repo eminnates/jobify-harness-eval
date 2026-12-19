@@ -1,0 +1,74 @@
+diff --git a/docs/adr/0032-basvuruda-sirkete-ses-e-postasi.md b/docs/adr/0032-basvuruda-sirkete-ses-e-postasi.md
+new file mode 100644
+index 0000000..4172eb1
+--- /dev/null
++++ b/docs/adr/0032-basvuruda-sirkete-ses-e-postasi.md
+@@ -0,0 +1,68 @@
++# ADR-0032: Başvuruda şirkete SES e-postası
++
++Durum: Önerildi — ADR-0025'i kısmen değiştirir (SES kurulmaz kararı bu ADR kabul edilirse geçersiz olur)
++Tarih: 2026-12-18
++
++## Bağlam
++- **İstek:** Bir aday ilana başvurduğunda ilan sahibi şirkete e-posta gitsin; SES kurulsun.
++- **Çelişki (açık):** ADR-0025 (Kabul edildi, 2026-11-26) "E-posta kapsam dışı: SES kurulmaz" kararını verdi. Gerekçe: hesap SES sandbox'ındaydı (`ProductionAccessEnabled=false`, 200 e-posta/24 sa, doğrulanmış kimlik yok), production erişimi bir iş gününe kadar sürebilir, gönderici alan adı/DKIM ve bounce/complaint yönetimi gerekiyordu, öncelikler (AWS öğrenme, AI eşleştirme) doğrudan katkı vermiyordu. Bu ADR, o gerekçelerin değişip değişmediğine göre karar verir.
++- **Yaklaşan okuma:** "Şirkete" ifadesi ADR-0022'deki `application-new` şablonuna denk gelir: başvuru olayı (`ApplicationSubmitted`) → ilan sahibinin e-postası (`ownerUserId` → `jobify-users.email`, ADR-0021). Adaya giden `application-received` bu istekte yer almıyor; istenirse ayrı ekleriz.
++- **Hazır olanlar (kod):** Worker'da `jobify-q-emails` kuyruk işleyicisi, `mail.Sender` arayüzü, `SesSender` (`sesv2.SendEmail`, `SES_FROM` ve isteğe bağlı `SES_CONFIGURATION_SET`), 1/sn hız sınırı, sabit Türkçe şablonlar ve `Notifier` (`worker/internal/mail/`). `SES_FROM` boşken `LogSender` çalışır (`worker/cmd/worker/main.go`).
++- **Eksik olanlar (altyapı):** SES gönderici kimliği yok (`infra/` içinde `aws_sesv2_*` kaynağı yok). Worker rolünde `ses:SendEmail` yok (`infra/iam.tf`). `infra/events.tf` `emails` aboneliği zaten var (`ApplicationSubmitted`).
++- **Kısıtlar:** Bölge eu-north-1 (SCP, diğer bölgeler yasak); SES'in bu bölgede desteklendiği ve SCP'nin `ses:*` eylemlerine izin verdiği **kurulumda doğrulanmalı** (ADR-0022 bu kontrolü açıkça istiyor, henüz yapılmadı). Altyapı Terraform ile (ADR-0029); konsoldan elle değişiklik yok. `apply` yalnız kullanıcı açıkça isterse.
++- **Alan adı:** `root_domain` değişkeni ve `infra/dns.tf` içindeki Route 53 zone'u mevcut. Gönderici için alt alan (ör. `mail.<root_domain>`) DKIM CNAME'leriyle bu zone'a eklenebilir.
++- **Sandbox sınırı:** Production erişimi onaylanana kadar SES yalnız doğrulanmış alıcılara gönderir. Gerçek şirket adresleri ancak production erişiminden sonra çalışır.
++- **Maliyet:** SES production ≈ 0,10 USD / 1000 e-posta. Sandbox ücretsiz. Bütçe alarmı zaten var (`infra/budgets.tf`).
++
++## Seçenekler
++
++### Seçenek 1: Tam kurulum (production erişimi ile)
++- **Yaklaşım:** Gönderici alan adı kimliği (`mail.<root_domain>`, Easy DKIM, 3 CNAME Route 53'e); configuration set `jobify-emails` + bounce/complaint olayları → `jobify-ses-feedback` SNS konusu; worker rolüne `ses:SendEmail` (yalnız gönderici kimliği ARN'si ile sınırlı); ECS worker env'ine `SES_FROM`, `SES_CONFIGURATION_SET`; production erişimi talebi (Transactional). Kod değişmez; yalnız `infra/` ve ECS env.
++- **Değişecek dosyalar:** `infra/dns.tf` (DKIM CNAME), yeni `infra/ses.tf` (`aws_sesv2_email_identity`, `aws_sesv2_configuration_set`, event destination, feedback SNS konusu), `infra/iam.tf` (worker'a dar `ses:SendEmail`), `infra/ecs.tf` (worker env), `infra/variables.tf` (gönderici adresi), `docs/adr/0025*` durum satırı, README/yol haritası.
++- **AWS kaynakları:** 1 e-posta kimliği (domain), 1 configuration set, 1 event destination, 1 SNS konusu + e-posta/alarm aboneliği, CloudWatch alarmı (bounce/complaint eşiği), DNS kayıtları.
++- **Artı:** Gerçek bildirim; kod hazır; ADR-0022'nin planı birebir; öğrenme değeri yüksek (DKIM, bounce yönetimi).
++- **Eksi:** Production erişimi bekleme süresi (gün mertebesi); alan adı/DKIM işi; bounce/complaint işlemesi (opt-out otomasyonu ilk sürümde elle); ADR-0025'in gerekçelerinin üçü de geçerli hale gelir.
++- **Maliyet:** Sabit ≈ 0 $ (sandbox ve düşük hacim); production ≈ 0,10 $ / 1000 e-posta.
++- **Risk:** Production erişimi reddedilirse bildirim çalışmaz; kod LogSender'a düşer (zarar yok, ama e-posta gitmez). SCP'nin `ses:*` eylemine izin vermemesi ihtimali.
++- **Efor:** Orta (1 oturum Terraform + DNS; sonra onay bekleme).
++
++### Seçenek 2: Önce sandbox (doğrulanmış tek adres ile)
++- **Yaklaşım:** Yalnız e-posta kimliği (tek adres, domain ve DKIM yok) + `ses:SendEmail` + `SES_FROM`; alıcılar doğrulanmış adreslerle sınırlı. Production erişimi talebi sonraya bırakılır; ayrı bir ADR veya adım ile açılır.
++- **Değişecek dosyalar:** `infra/ses.tf` (yalnız `aws_sesv2_email_identity` tek adres), `infra/iam.tf`, `infra/ecs.tf`, `infra/variables.tf`.
++- **AWS kaynakları:** 1 e-posta kimliği; configuration set ve SNS geri bildirim ertelenir.
++- **Artı:** Hızlı; gerçek SES çağrısı uçtan uca test edilebilir; bekleme yok.
++- **Eksi:** Gerçek şirketlere e-posta gitmez; sandbox'ta yalnız doğrulanmış adresler; bounce/complaint izlenmez (güvenlik açığı değil ama kalite eksiği); ikinci adım (production + domain) yine gerekir.
++- **Maliyet:** 0 $.
++- **Risk:** Geçici kurulum kalıcı hale gelebilir; tek adres gönderici olarak kişisel mail kullanılırsa kurumsal görünüm zayıf.
++- **Efor:** Düşük.
++
++### Seçenek 3: E-postasız in-app bildirim (ADR-0025 korunur)
++- **Yaklaşım:** SES kurulmaz. Başvuru olayı şirketin "Gelen başvurular" panelinde (polling, ADR-0006) bir bildirim rozeti/kaydı olarak görünür; worker `Notifier` yerine DynamoDB'ye yazar.
++- **Değişecek dosyalar:** `worker/internal/mail/notifier.go` (yerine in-app kayıt), API ilan sahibi bildirim uç noktası, frontend rozet; Terraform değişmez.
++- **AWS kaynakları:** Yok (mevcut DynamoDB tablosu içinde bir öğe türü).
++- **Artı:** Sıfır dış bağımlılık, sandbox sorunu yok, ADR-0025 ile tam uyumlu, hızlı.
++- **Eksi:** Şirket uygulamaya girmeden haberdar olmaz; "e-posta göndermek" isteğini karşılamaz; ADR-0025'in kararını fiilen yeniden yorumlar.
++- **Maliyet:** 0 $.
++- **Risk:** İstek e-posta ise bu seçenek isteği karşılamaz.
++- **Efor:** Orta (API + frontend).
++
++## Değerlendirme tablosu
++
++| Ölçüt | S1: Tam kurulum | S2: Sandbox | S3: In-app |
++|---|---|---|---|
++| Şirkete gerçek e-posta | Evet (production sonrası) | Hayır (yalnız doğrulanmış adres) | Hayır |
++| Bekleme | Production onayı (gün) | Yok | Yok |
++| Alan adı / DKIM | Gerekli | Gerekmez | Gerekmez |
++| ADR-0025 ile uyum | Değiştirir | Değiştirir (kısmen) | Uyumlu |
++| Terraform kaynağı | Orta | Az | Yok |
++| Maliyet | ≈0 $ (+ hacim) | 0 $ | 0 $ |
++| Efor | Orta | Düşük | Orta |
++
++## Öneri
++Seçenek 1: istek açıkça "şirkete e-posta" olduğu için tek gerçek çözüm production SES'tir, ve kod zaten hazır. Önce production erişimi talebi bekleme süresi nedeniyle açılmalı; kurulum (DKIM + configuration set + IAM) talep beklenirken Terraform ile yapılabilir ve `SES_FROM` ancak onaydan sonra verilir. Böylece kullanıcı `apply` ve production talebi kararlarını kendisi verir. Seçenek 2, acil test gerekirse ara adım olarak kullanılabilir. ADR-0025 bu seçenekle kısmen değişir ve bu ADR kabul edilince durum satırı güncellenir.
++
++## Karar
++Karar bekleniyor.
++
++## Sonuçlar
++Karar bekleniyor.

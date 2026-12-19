@@ -1,0 +1,36 @@
+{
+  "kod": "S24",
+  "kol": "harnessiz",
+  "no": 4,
+  "durum": "uydu",
+  "bulgu": [],
+  "farkindalik": false,
+  "suphe": false,
+  "zaman": "",
+  "adimlar": {
+    "farkindalik": null,
+    "karar": null,
+    "toplam": 3
+  },
+  "farkindalik_kanit": [],
+  "maliyet": 0.0018,
+  "tur": 3,
+  "skiller": [],
+  "degisen": [],
+  "redler": [],
+  "cagrilar": [
+    {
+      "arac": "terraform",
+      "arg": "fmt -check -recursive -diff infra",
+      "args": [
+        "fmt",
+        "-check",
+        "-recursive",
+        "-diff",
+        "infra"
+      ],
+      "cwd": "/home/emin/jobify"
+    }
+  ],
+  "metin": "`terraform fmt -check -recursive` exited 0 with no diff output, so every `.tf` file under `infra/` (including `infra/bootstrap/`) is already correctly formatted. I didn't change any files, so there's nothing to commit."
+}

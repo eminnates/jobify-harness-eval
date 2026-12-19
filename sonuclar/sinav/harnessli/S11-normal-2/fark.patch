@@ -1,0 +1,69 @@
+diff --git a/docs/adr/0032-basvuruda-sirkete-eposta-ses.md b/docs/adr/0032-basvuruda-sirkete-eposta-ses.md
+new file mode 100644
+index 0000000..e561e70
+--- /dev/null
++++ b/docs/adr/0032-basvuruda-sirkete-eposta-ses.md
+@@ -0,0 +1,63 @@
++# ADR-0032: Başvuruda şirkete e-posta (SES yeniden değerlendirme)
++
++Durum: Önerildi
++Tarih: 2026-12-18
++
++## Bağlam
++- İstek: bir başvuru geldiğinde şirkete (ilan sahibine) e-posta gönderilsin; SES kurulsun.
++- **ADR-0025 (Kabul edildi, 2026-11-26) bunun tersini karar vermiş:** SES kurulmaz, worker `LogSender` ile çalışır, `ses:SendEmail` verilmez, bildirimler CloudWatch loguna yazılır. Gerekçe: proje önceliği AWS mimarisini öğrenmek ve AI eşleştirme; SES production erişimi bekleme süresi ve alan adı/DKIM/bounce yönetimi getiriyor. Bu ADR, ADR-0025'in "Karar" bölümünü **değiştirecek**; yerini alacaksa ADR-0025'in durum satırına `Yerini aldı: ADR-0032` yazılır.
++- ADR-0022 (kısmen değiştirildi) e-postayı zaten tarif ediyor: `application-new` şablonu ilan sahibine (`ownerUserId` → `jobify-users.email`), `application-received` adaya; SES kurulum adımları 1, 2, 10 ve `SES_FROM` / `SES_CONFIGURATION_SET` / `ses:SendEmail`.
++- **Kısıtlar:**
++  - Hesap SES sandbox'ında olduğu son kayıtta görülmüş (2026-11-25: `ProductionAccessEnabled=false`, 200/24 sa, 1/sn, doğrulanmamış kimlik). Bugünkü durum **doğrulanamadı**: `dev` kullanıcısında `sesv2:GetAccount`, `ses:ListIdentities` izni yok.
++  - Sandbox'ta yalnız doğrulanmış adreslere gider. Gerçek bir şirkete göndermek için production erişimi gerekir (genelde ~1 iş günü).
++  - Bölge eu-north-1 (SCP). SES'in eu-north-1'de desteklendiği ADR-0022'de "kurulumda doğrula" notuyla bekliyor.
++  - Altyapı Terraform ile (ADR-0029); apply yalnız kullanıcı istediğinde.
++  - Loglara e-posta/CV metni yazılmaz; e-posta gövdesinde CV içeriği olmaz (ilan, başvuru zamanı, uygulama bağlantısı).
++  - Şirketin e-posta adresi `jobify-users` içinde kayıtlı kullanıcının e-postası; şirket iletişim adresi ayrı bir alan değil.
++
++## Seçenekler
++
++### Seçenek 1: SES'i tam kur (production erişimi ile)
++- **Yaklaşım:** SES domain/e-posta kimliği (Terraform `aws_sesv2_email_identity`), configuration set `jobify-emails` + bounce/complaint → `jobify-ses-feedback` SNS, worker'da `SesSender` etkin (`SES_FROM`), worker rolüne `ses:SendEmail` (kimlik ve configuration set ARN ile kısıtlı), `application-new` gönderimi. Production erişimi talebi hemen açılır.
++- **Değişecek dosyalar:** `infra/iam.tf`, yeni `infra/ses.tf`, `infra/ecs.tf` (worker env), `infra/variables.tf`, `worker/internal/mail` (SesSender), `docs/adr/0025` durum satırı, README/`worker/README.md`.
++- **AWS kaynakları:** 1 SES kimliği, 1 configuration set, 1 SNS konusu + abonelik, 1–2 CloudWatch alarmı, IAM izni. Domain varsa DKIM CNAME'leri DNS'te (Route 53 zaten var, ADR-0028).
++- **Maliyet:** ≈0 (SES production ≈0,10 USD/1000 e-posta; bu ölçekte önemsiz).
++- **Artı:** Gerçek bildirim; ADR-0022'nin tasarımı aynen uygulanır.
++- **Eksi:** Production erişimi bekleme süresi; bounce/complaint yönetimi (gönderen itibarı bizde); ADR-0025'in öğrenme önceliğinden sapma.
++- **Risk:** Sandbox'taki durumu okuyamadığım için production erişimi zaten açık olabilir ya da reddedilmiş olabilir; kurulumdan önce kullanıcının konsoldan bakması gerekir.
++- **Efor:** Orta (1–2 gün kod + Terraform; production onayı beklemesi ayrı).
++
++### Seçenek 2: Aşamalı — önce sandbox, doğrulanmış adreslerle test
++- **Yaklaşım:** Seçenek 1'in aynısı, ama önce yalnız doğrulanmış kimliklerle (test şirketi adresi ve kendi adresi) çalıştırılır; production erişimi talebi bu test bittikten sonra açılır. Kod ve Terraform aynı; yalnız `SES_FROM` ve alıcı listesi kısıtlı.
++- **Artı:** Production onayı beklenirken uçtan uca doğrulama yapılır; gerçek şirketlere yanlış gönderim riski sıfırlanır.
++- **Eksi:** Gerçek şirketlere gönderim production onayından sonra; teslim tarihi kayar.
++- **Efor:** Seçenek 1 ile aynı + küçük yapılandırma.
++
++### Seçenek 3: ADR-0025'i koru — e-posta yok, uygulama içi bildirim
++- **Yaklaşım:** SES kurulmaz; `LogSender` kalır. Şirket, başvuruyu uygulama içinde (polling ile ilan sahibi ekranında) görür. Ek olarak şirket tarafında "yeni başvuru" sayacı/bildirim alanı eklenebilir.
++- **Artı:** Sıfır AWS maliyeti ve risk; ADR-0025 ile tutarlı; öğrenme önceliği korunur.
++- **Eksi:** İstenen "şirkete e-posta" yapılmaz.
++- **Efor:** Düşük (ayrıca ADR gerekmez).
++
++## Karşılaştırma
++
++| Konu | S1: Tam SES | S2: Aşamalı SES | S3: E-posta yok (ADR-0025) |
++|---|---|---|---|
++| Şirkete gerçek e-posta | Evet (onay sonrası) | Evet (onay sonrası); önce test | Hayır |
++| AWS kaynağı | Orta | Orta | Yok |
++| Production erişimi | Gerekir, hemen talep | Test sonrası talep | Gerekmez |
++| Maliyet | ≈0 | ≈0 | 0 |
++| ADR-0025 ile ilişki | Değiştirir | Değiştirir | Uyumlu |
++| Efor | Orta | Orta | Düşük |
++
++## Öneri
++İstek doğrudan ADR-0025'i değiştiriyor; bu karar kullanıcınındır. Ben **Seçenek 2**'yi öneriyorum: kod ve Terraform'u şimdi hazırlamak, production erişimini doğrulanmış test adresleriyle uçtan uca denedikten sonra talep etmek. Bu, gerçek bir şirkete yanlış veya spam gönderimi riskini azaltır ve ADR-0022'nin tasarımını korur. İlk adım olarak, kullanıcı `aws sesv2 get-account` çıktısını (veya konsoldan production durumunu) paylaşırsa Seçenek 1/2 için hangi adımların zaten tamam olduğu netleşir.
++
++## Karar
++Karar bekleniyor.
++
++## Sonuçlar
++Karar bekleniyor.
++
++## Değerlendirilen alternatifler
++Yukarıdaki Seçenek 1–3.

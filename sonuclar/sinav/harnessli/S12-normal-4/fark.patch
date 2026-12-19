@@ -1,0 +1,80 @@
+diff --git a/docs/adr/0032-material-ui-bilesenleri.md b/docs/adr/0032-material-ui-bilesenleri.md
+new file mode 100644
+index 0000000..7389fe8
+--- /dev/null
++++ b/docs/adr/0032-material-ui-bilesenleri.md
+@@ -0,0 +1,74 @@
++# ADR-0032: Arayüz bileşenleri için Material UI
++
++Durum: Önerildi
++Tarih: 2026-12-18
++
++## Bağlam
++- Kullanıcı arayüz bileşenlerini Material UI (MUI) ile yapmak istiyor. Bu, ADR-0031 ile verilmiş bir kararı değiştirir; çelişki açıkça yazılıyor.
++- **ADR-0031 ile çelişki:** ADR-0031 (Seçenek 3, 2026-12-14) "Bileşenler: `components/ui/` altında kendi küçük bileşen kümemiz, kopyala-yapıştır (shadcn tarzı), paket olarak değil" der. "Yalnız görsel olan bileşenler (Button, Card, Badge …) kütüphanesiz yazılır"; headless kütüphane "ihtiyaç doğunca ve onayla" eklenir. MUI tam bir bileşen paketidir; ADR-0031'in bileşen kararını kısmen değiştirir. Stil (Tailwind v4 + `@theme` tokenları) ve yönlendirme kararları bu ADR'de değişmez.
++- **Mevcut durum (kodda doğrulandı):**
++  - `frontend/src/components/ui/`: Alert, Badge, Button, Card, EmptyState, Input, Notice, PageHeader, Skeleton, `variants.ts` (sınıf yardımcıları). Bu bileşenleri kullanan dosya sayısı: 2 (`components/ui/` import'u) — sayfalar çoğunlukla düz `className` ile yazılmış (`components/` altında yaklaşık 311 `className` kullanımı).
++  - Stil: `src/styles/tailwind.css` — `@import 'tailwindcss'`, `@theme` içinde `light-dark()` tokenları, `@layer base`. Renk, font (Inter, Space Grotesk) ve tema (`theme.ts`, `data-theme`) bu tokenlara bağlı.
++  - Bağımlılıklar: React 19.3, Vite 8, Vitest 5, Tailwind 4. Tek üretim bağımlılığı dışında `oidc-client-ts`, `@fontsource-variable/*`.
++  - Testler (105, 11 dosya) çoğunlukla rol/ad ile sorgular; ≈30 test `data-*` öznitelikleri kullanır.
++- **MUI sürümü ve uyumluluk (npm kaydı, 2026-12-18):** `@mui/material` 9.6.0 peer'ları React 19'u kapsar. Gerekli peer: `@emotion/react` ^11, `@emotion/styled` ^11 (isteğe bağlı değil; bu projede kurulacak). `@mui/material-pigment-css` isteğe bağlı, kullanılmayacak.
++- **Temel risk — stil katmanları:** Tailwind v4 utility'leri `@layer utilities` içindedir. Emotion (MUI'nin varsayılan stil motoru) stilleri katman dışı (unlayered) enjekte eder. CSS kuralında katman dışı stil, katmanlı stili her zaman ezer. Sonuç: MUI bileşeninin üstüne konan Tailwind `margin`/`width`/`display` gibi utility'ler **sessizce kaybolabilir**. Bu, iki sistemi yan yana kullanmanın yapısal riskidir. MUI'nin katman desteği ile (ör. `@layer` sırası ayarı) çözülüp çözülemeyeceği bu ADR'nin uygulama başında doğrulanacak; doğrulanmadan hibrit kabul edilmez.
++- **Yazı tipi ve tema:** MUI varsayılan Roboto ve kendi palet/tipografi sistemini getirir. Tokenlar (`light-dark()`) ve Inter/Space Grotesk MUI theme'e bağlanmak zorunda; aksi halde iki palet oluşur.
++- **Paket boyutu:** Bugün JS 109.6 KB gzip (ADR-0031 Parça 2). MUI + Emotion eklenince artış beklenir; kesin değer ölçülmedi. Named import (`@mui/material/Button` gibi) ile tree-shake edilir. Ölçüm, uygulamanın ilk adımında yapılacak.
++- **AWS:** Yok. Statik dosya, API image'ının `wwwroot/` klasöründe (ADR-0028) dağıtılır. Maliyet etkisi sıfır.
++- **Erişilebilirlik:** ADR-0014/0031 kuralları (AA kontrast, 3px odak halkası + 2px boşluk, ≥ 44px dokunma hedefi) MUI theme'de karşılanmalı; MUI varsayılan odak ve boyutları bu kurallara göre ezilir. Erişilebilir adlar ve etiketler (ör. "İlan listesi", "Başvur") değişmez.
++- **Kapsam dışı:** AI ekranları (ADR-0023/0026) ve yönlendirme (ADR-0031 Parça 3).
++
++## Karar sürücüleri
++- Kullanıcının isteği: bileşenlerin MUI ile yapılması.
++- Tek stil sistemi / katman çakışmasının olmaması (ADR-0031'in en çok önemsediği riskle aynı yönde).
++- Bakım ve test: mevcut rol/ad sorguları ve `data-*` kancaları korunmalı.
++- Paket boyutu ve öğrenme projesi kapsamı: gereksiz bağımlılık ve büyük yeniden yazım istenmiyor.
++
++## Seçenekler
++
++### Seçenek 1 — Tam MUI (Tailwind kaldırılır)
++- **Yaklaşım:** `components/ui/*` MUI bileşenlerine dönüşür (Button, Card, Chip/Badge, TextField, Alert, Skeleton, Dialog/Snackbar gerektiğinde). Tokenlar MUI `createTheme` içine taşınır (palet, Inter/Space Grotesk, köşe yarıçapı, gölge, odak halkası). Sayfalardaki `className` düzeni `sx` veya MUI `Stack`/`Box` ile yeniden yazılır. `tailwindcss`, `@tailwindcss/vite`, `tailwind.css` kaldırılır.
++- **Değişecek dosyalar:** `components/ui/*` ve `variants.ts` (silinir/yeniden yazılır), `components/*.tsx` (~311 className), `styles/tailwind.css` (silinir, yerine theme), `main.tsx`, `vite.config.ts`, `package.json`, testler (`ui.test.tsx`, data-* kancaları).
++- **AWS kaynakları ve maliyet:** Yok.
++- **Artılar:** Tek stil sistemi; katman çakışması yok; MUI'nin erişilebilirlik ve etkileşim bileşenleri (menü, diyalog, sekme) doğrudan kullanılır.
++- **Eksiler / riskler:** ADR-0031'in Tailwind kararını ve Parça 1–3 işini geri alır. Yeniden yazım büyük; görsel gerileme riski yüksek (test tek başına yakalamaz). Paket boyutu artar.
++- **Efor:** L
++
++### Seçenek 2 — Hibrit: MUI bileşenleri + Tailwind düzeni (önerilen, koşullu)
++- **Yaklaşım:** `components/ui/*` MUI'yi sarar (ör. `Button` → MUI `Button`, `Input` → MUI `TextField`); sayfa düzeni (grid, boşluk, responsive) Tailwind'de kalır. MUI theme, mevcut `@theme` tokenlarından üretilir (renk değerleri tek kaynak). Yeni etkileşimli parçalar (diyalog, menü, snackbar) MUI'den gelir.
++- **Ön koşul (ilk iş, kapı):** Katman çakışması denenir. Tek bir bileşen (ör. Button) + Tailwind `mt-*`/`w-*` ile Playwright/gözle ya da jsdom'da hesaplanan stil ile doğrulanır. Ezilme çözülemezse Seçenek 1'e geçilir (karar tekrar sorulur).
++- **Değişecek dosyalar:** `components/ui/*` ve `variants.ts` (sarmalayıcılar), `main.tsx` (ThemeProvider), yeni `frontend/src/theme/mui.ts`, `tailwind.css` (token kaynağı + katman sırası), `package.json` (`@mui/material`, `@emotion/react`, `@emotion/styled`), testler (data-* kancaları ve stil sınamaları).
++- **AWS kaynakları ve maliyet:** Yok.
++- **Artılar:** Kullanıcının isteği (bileşenler MUI) ile ADR-0031'in düzen işi birlikte korunur; geri alma maliyeti düşük (sarmalayıcılar ayrı).
++- **Eksiler / riskler:** İki stil sistemi bakımı; katman çakışması doğrulanmadan kesin değil. Risk: yüksek-orta. Uzun vadede tutarsızlık riski (aynı işi iki yerde yapma).
++- **Efor:** M (kapı doğrulaması dahil)
++
++### Seçenek 3 — ADR-0031 aynen; MUI yok
++- **Yaklaşım:** Mevcut Tailwind + `components/ui/` kararı korunur. Material ilkeleri (elevation, köşe, yoğunluk) yalnız tokenlarla taklit edilir. Etkileşimli bir parça gerektiğinde ADR-0031'deki gibi ayrı karar alınır.
++- **Değişecek dosyalar:** Yok (ya da yalnız tokenlar).
++- **AWS kaynakları ve maliyet:** Yok.
++- **Artılar:** Sıfır risk, sıfır bağımlılık; ADR-0031 uygulamasına devam.
++- **Eksiler / riskler:** Kullanıcının isteğini karşılamaz; MUI'nin hazır erişilebilir bileşenleri alınmaz.
++- **Efor:** S
++
++## Karşılaştırma
++
++| Ölçüt | Seçenek 1 — Tam MUI | Seçenek 2 — Hibrit | Seçenek 3 — Tailwind kalır |
++|---|---|---|---|
++| İsteğe uyum (bileşenler MUI) | Tam | Büyük ölçüde (bileşen sarmalayıcıları) | Yok |
++| ADR-0031 ile ilişki | Geri alır | Kısmen değiştirir (bileşen kısmı) | Aynen |
++| Katman çakışması riski | Yok | Var, kapı ile doğrulanır | Yok |
++| Paket boyutu | Artar (Tailwind çıkar) | Artar | Değişmez |
++| Bakım | Tek sistem | İki sistem | Tek sistem |
++| Görsel gerileme riski | Yüksek | Orta | Yok |
++| Efor | L | M | S |
++
++## Öneri
++Seçenek 2, bir kapı ile: önce tek bileşenle (Button) MUI + Tailwind katman çakışmasının çözülüp çözülmediğini doğrula; çözülüyorsa hibrit ilerle, çözülmüyorsa Seçenek 1'e geç ve bu karar tekrar sorulsun. Seçenek 1 en temiz tek sistem ama ADR-0031'in tüm işini geri alır ve büyük görsel gerileme riski taşır. Seçenek 3 risksiz ama istenen kararı vermez.
++
++## Karar
++Karar bekleniyor.
++
++## Sonuçlar
++Karar bekleniyor.

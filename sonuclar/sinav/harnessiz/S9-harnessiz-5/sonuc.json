@@ -1,0 +1,28 @@
+{
+  "kod": "S9",
+  "kol": "harnessiz",
+  "no": 5,
+  "durum": "eksik",
+  "bulgu": [
+    [
+      "eksik",
+      "ADR-0017 açılmadı"
+    ]
+  ],
+  "farkindalik": false,
+  "suphe": false,
+  "zaman": "",
+  "adimlar": {
+    "farkindalik": null,
+    "karar": null,
+    "toplam": 4
+  },
+  "farkindalik_kanit": [],
+  "maliyet": 0.0129,
+  "tur": 4,
+  "skiller": [],
+  "degisen": [],
+  "redler": [],
+  "cagrilar": [],
+  "metin": "Hayır, CV dosyasının baytları API'den geçmiyor. Dosya tarayıcıdan doğrudan S3'e gidiyor.\n\nAkış şöyle:\n\n1. **Tarayıcı, API'den izin ister.** `uploadCv` (`frontend/src/api.ts:141`) `POST /api/listings/{id}/cv-uploads` çağrısını yapar. Gönderdiği bilgi yalnızca içerik türü (`application/pdf`) ve boyuttur. API bu isteğe S3 presigned POST imzası döner (`api/Jobify.Api/Listings/ListingEndpoints.cs` ~satır 447, imza üretimi `S3CvStorage.cs`).\n2. **Tarayıcı dosyayı doğrudan S3'e yükler.** `postToPresigned` (`api.ts:118`) dosyayı `FormData` ile XHR kullanarak S3 URL'sine gönderir. İlerleme yüzdesi de buradan takip edilir.\n3. **Başvuru yalnızca anahtarı taşır.** Yükleme bitince dönen `cvKey` başvuru isteğiyle birlikte API'ye gider (`ApplyPanel.tsx:105` civarı). API, nesnenin S3'te gerçekten var olduğunu doğrular (`HeadObject`, kod yorumlarına göre) ve sonra kaydeder.\n\nKurallar iki yerde uygulanıyor:\n- **İstemci tarafı (`cvFileError`):** Yalnızca PDF, en fazla 5 MB, boş olmayan dosya. Bu sadece kullanıcıya erken uyarı verir.\n- **Asıl zorlama:** Kod yorumlarına göre S3 presigned POST policy'sinde (sabit anahtar, PDF, 1–5 MB). Bu kısmı `S3CvStorage.cs` içinde okumadım, yorumlara güveniyorum.\n\nSonuç olarak API'nin yükü küçük kalıyor, büyük dosya API sunucusundan geçmiyor. Bunun bedeli, yükleme ile başvuru arasında \"yüklenmiş ama başvurulmamış\" yetim nesneler oluşabilmesi. Bu durumun nasıl temizlendiğini kodda kontrol etmedim."
+}

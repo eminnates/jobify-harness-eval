@@ -1,0 +1,105 @@
+diff --git a/docs/adr/0002-frontend-s3-cloudfront.md b/docs/adr/0002-frontend-s3-cloudfront.md
+deleted file mode 100644
+index 4f95011..0000000
+--- a/docs/adr/0002-frontend-s3-cloudfront.md
++++ /dev/null
+@@ -1,20 +0,0 @@
+-# ADR-0002: Frontend S3 + CloudFront üzerinde
+-
+-- **Durum:** Yerini aldı: ADR-0028 (SPA API'den sunulur, CloudFront yok)
+-- **Tarih:** 2026-11-23
+-
+-## Bağlam
+-Frontend statik bir React (Vite) uygulaması. Sunucu tarafı render ihtiyacı yok.
+-
+-## Karar
+-Derlenmiş dosyalar S3'te tutulacak ve CloudFront üzerinden sunulacak (S3'e erişim OAC ile). CloudFront'ta ikinci bir origin olarak ALB tanımlanacak ve `/api/*` istekleri ona yönlendirilecek. Böylece frontend ile API **aynı domainde** olur ve production'da CORS gerekmez. CORS yalnızca lokal geliştirmede (`localhost:3001–3009`) açık.
+-
+-## Değerlendirilen alternatifler
+-- **Amplify Hosting:** Daha az adım gerektirir ama S3/CloudFront/OAC kavramlarını gizlediği için öğrenme amacına ters.
+-- **Frontend'i API container'ından sunmak:** Tek origin olur ama statik içerik için Fargate kaynağı harcanır ve CDN önbelleği kaybedilir.
+-- **API'yi ayrı domainde tutup CORS açmak:** Ek CORS yapılandırması ve preflight istekleri getirir.
+-
+-## Sonuçlar
+-- Production build'de `VITE_API_URL` boş string olarak verilir (`VITE_API_URL=`), böylece istekler göreli `/api/...` yoluna gider.
+-- `/api/*` davranışı için CloudFront önbelleği kapalı olmalı (CachingDisabled + AllViewerExceptHostHeader).
+-- SPA yönlendirmesi için 403/404 hataları `index.html`'e çevrilmeli.
+diff --git a/docs/adr/0005-dynamodb-jobs-tablosu.md b/docs/adr/0005-dynamodb-jobs-tablosu.md
+deleted file mode 100644
+index 6b98967..0000000
+--- a/docs/adr/0005-dynamodb-jobs-tablosu.md
++++ /dev/null
+@@ -1,22 +0,0 @@
+-# ADR-0005: İş durumu için DynamoDB `jobs` tablosu
+-
+-- **Durum:** Yerini aldı: ADR-0013
+-- **Tarih:** 2026-11-23
+-
+-## Bağlam
+-Her işin durumu (`Pending`, `Processing`, `Completed`, `Failed`) API tarafından okunup worker tarafından güncelleniyor. Erişim deseni basit: yalnızca `jobId` ile okuma ve yazma.
+-
+-## Karar
+-`jobify-jobs` adlı bir DynamoDB tablosu kullanılacak:
+-- Partition key: `jobId` (string). Sort key yok.
+-- Öznitelikler: `type`, `status`, `payload`, `correlationId`, `createdAt`, `updatedAt`, `error` (opsiyonel).
+-- Kapasite modu: **on-demand** (PAY_PER_REQUEST).
+-
+-## Değerlendirilen alternatifler
+-- **RDS (PostgreSQL):** İlişkisel sorgular sağlar ama burada gerek yok. Ayrıca VPC, bağlantı havuzu ve sürekli maliyet getirir.
+-- **Durumu SQS mesajında taşımak:** Kalıcı ve sorgulanabilir bir durum sağlamaz.
+-
+-## Sonuçlar
+-- "Kullanıcının tüm işleri" gibi listeleme ihtiyacı doğarsa GSI gerekir (şu an kapsam dışı).
+-- İdempotent güncellemeler için `ConditionExpression` kullanılacak.
+-- İleride eski işlerin temizlenmesi için TTL özniteliği eklenebilir.
+diff --git a/docs/adr/0008-altyapi-elle-terraform-yok.md b/docs/adr/0008-altyapi-elle-terraform-yok.md
+deleted file mode 100644
+index ddeb568..0000000
+--- a/docs/adr/0008-altyapi-elle-terraform-yok.md
++++ /dev/null
+@@ -1,19 +0,0 @@
+-# ADR-0008: Altyapı elle kurulacak (Terraform yok)
+-
+-- **Durum:** Yerini aldı: ADR-0029 (altyapı Terraform ile)
+-- **Tarih:** 2026-11-23
+-
+-## Bağlam
+-Amaç AWS servislerini ve aralarındaki bağlantıları öğrenmek. Tek bir ortam var.
+-
+-## Karar
+-Altyapı **AWS konsolundan elle** kurulacak. Terraform, CDK ya da CloudFormation kullanılmayacak. Kurulum adımları ve kaynak adları dokümante edilecek.
+-
+-## Değerlendirilen alternatifler
+-- **Terraform / CDK:** Tekrarlanabilirlik ve ortam kopyalama sağlar ama öğrenme sürecinde konsoldaki seçenekleri ve varsayılanları görme fırsatını azaltır.
+-- **CloudFormation:** Aynı gerekçeyle şimdilik ertelendi.
+-
+-## Sonuçlar
+-- Ortam yeniden üretilebilir değil. Silip yeniden kurmak elle yapılır.
+-- Kaynak adları kodla uyumlu olmalı: `jobify-jobs` (tablo ve kuyruk), `jobify-jobs-dlq`.
+-- İleride IaC'ye geçmek yeni bir ADR ile değerlendirilebilir.
+diff --git a/docs/adr/0011-gelistirme-otomasyonu-jobify-lab.md b/docs/adr/0011-gelistirme-otomasyonu-jobify-lab.md
+deleted file mode 100644
+index ec82bcc..0000000
+--- a/docs/adr/0011-gelistirme-otomasyonu-jobify-lab.md
++++ /dev/null
+@@ -1,20 +0,0 @@
+-# ADR-0011: Geliştirme otomasyonu — jobify-lab
+-
+-- **Durum:** Yerini aldı: ADR-0030 (jobify-lab repodan kaldırıldı)
+-- **Tarih:** 2026-11-23
+-
+-## Bağlam
+-Tasarım kararlarını ve uygulamaları yapay zekâ ajanlarıyla yürütmek istiyoruz. Ancak ajanların kararları kendi başlarına vermesini ya da birbirini dışlayan seçenekleri aynı anda uygulamasını istemiyoruz.
+-
+-## Karar
+-- Geliştirme otomasyonu bir MCP sunucusu olan **jobify-lab** ile yapılacak ve repo içinde `tools/jobify-lab/` altında duracak.
+-- Tasarım kararlarında önce tek bir ajan **kod yazmadan** seçenekleri bir ADR'de karşılaştırır. Karar verildikten sonra **yalnızca seçilen seçenek** uygulanır.
+-- Ajanlar (varyantlar, ADR ve uygulama akışları) **`tools/jobify-lab`'a dokunmaz**. Aracın kendisini değiştirmek ayrı bir iştir.
+-
+-## Değerlendirilen alternatifler
+-- **Aracı ayrı bir repoda ya da global kurulumla tutmak:** Repo dışında sürüm uyumsuzluğu riski yaratır.
+-- **Ajanların doğrudan uygulaması:** Hızlıdır ama gerekçesiz kararlar ve geri alması zor değişiklikler üretir.
+-
+-## Sonuçlar
+-- Klondan sonra `cd tools/jobify-lab && npm ci && npm run build` çalıştırılmalı.
+-- Her tasarım kararı bir ADR numarası alır. Worker'ın kuyruk tüketim yöntemi ADR-0012 ile bu akışla belirlenecek.

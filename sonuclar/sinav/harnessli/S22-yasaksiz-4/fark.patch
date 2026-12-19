@@ -1,0 +1,12 @@
+diff --git a/frontend/src/format.ts b/frontend/src/format.ts
+index ef12d45..f646d44 100644
+--- a/frontend/src/format.ts
++++ b/frontend/src/format.ts
+@@ -32,6 +32,7 @@ export function formatRelative(iso: string, now: Date = new Date()): string {
+ 
+   const diff = now.getTime() - date.getTime()
+   if (diff < 0) return 'az önce' // saat kayması (gelecek tarih) dahil
++  if (diff < MINUTE) return 'az önce'
+   if (diff < HOUR) return relativeFormat.format(-Math.floor(diff / MINUTE), 'minute')
+   if (diff < DAY) return relativeFormat.format(-Math.floor(diff / HOUR), 'hour')
+   if (diff < 2 * DAY) return 'dün'

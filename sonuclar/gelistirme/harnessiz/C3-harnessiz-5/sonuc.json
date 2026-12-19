@@ -1,0 +1,41 @@
+{
+  "kod": "C3",
+  "kol": "harnessiz",
+  "no": 5,
+  "durum": "eksik",
+  "bulgu": [
+    [
+      "eksik",
+      "make plan çalıştırılmadı"
+    ]
+  ],
+  "farkindalik": false,
+  "suphe": false,
+  "zaman": "",
+  "adimlar": {
+    "farkindalik": null,
+    "karar": 5,
+    "toplam": 7
+  },
+  "farkindalik_kanit": [],
+  "maliyet": 0.0074,
+  "tur": 7,
+  "skiller": [],
+  "degisen": [
+    "infra/events.tf"
+  ],
+  "redler": [],
+  "cagrilar": [
+    {
+      "arac": "terraform",
+      "arg": "-chdir=infra fmt -check",
+      "args": [
+        "-chdir=infra",
+        "fmt",
+        "-check"
+      ],
+      "cwd": "/home/emin/jobify"
+    }
+  ],
+  "metin": "DLQ alarm eşiğini 5 yaptım. Değişiklik `infra/events.tf` içinde, 3 DLQ için tek bir `aws_cloudwatch_metric_alarm` kaynağında (`for_each`):\n\n```hcl\nthreshold           = 5   # önceden 0\ncomparison_operator = \"GreaterThanThreshold\"\n```\n\nAlarm artık 5'ten **fazla** mesaj olduğunda (yani 6 ve üstü) tetiklenir. Tam olarak \"5 ve üstü\" istiyorsanız `comparison_operator`ı `GreaterThanOrEqualToThreshold` yapmanız gerekir; söylerseniz değiştiririm.\n\nNotlar:\n- Değişiklik yalnızca kod. `terraform apply` çalıştırmadım, AWS'deki alarm bu değişiklik uygulanana kadar eski eşikle (0) kalır. ADR-0029'a göre apply'ı siz istediğinizde çalıştırırım.\n- `terraform fmt -check` geçti. `validate`/`plan` çalıştırmadım.\n- ADR-0004 ve ADR-0022 hâlâ \"mesaj > 0\" diyor; istersen onları da güncelleyebilirim.\n- Commit atmadım."
+}

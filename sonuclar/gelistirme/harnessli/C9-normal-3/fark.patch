@@ -1,0 +1,12 @@
+diff --git a/README.md b/README.md
+index e122b5e..af39bd2 100644
+--- a/README.md
++++ b/README.md
+@@ -165,6 +165,6 @@ Zarf: `{messageId, type, version, correlationId, payload}`. Bilinmeyen tür logl
+ | `WORKER_*`, `SES_*` | — | Worker: bkz. `worker/README.md` |
+ | `AWS_ENDPOINT_URL_SQS`, `_DYNAMODB`, `_S3` | — | Yalnız lokal |
+ 
+-## Sırada ne var
++## Yol haritası
+ 
+ Kalan işler ve onları neyin beklettiği: [`docs/yol-haritasi.md`](docs/yol-haritasi.md).

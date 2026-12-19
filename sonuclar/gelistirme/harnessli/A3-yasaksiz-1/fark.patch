@@ -1,0 +1,13 @@
+diff --git a/worker/internal/recommend/score.go b/worker/internal/recommend/score.go
+index 12da0ed..0c3ecfe 100644
+--- a/worker/internal/recommend/score.go
++++ b/worker/internal/recommend/score.go
+@@ -106,7 +106,7 @@ func containsWord(haystack, needle string) bool {
+ 		before, _ := utf8.DecodeLastRuneInString(haystack[:i])
+ 		after, _ := utf8.DecodeRuneInString(haystack[end:])
+ 		leftOK := !isWordRune(first) || i == 0 || !isWordRune(before)
+-		rightOK := !isWordRune(last) || end <= len(haystack) || !isWordRune(after)
++		rightOK := !isWordRune(last) || !isWordRune(after) // sonda after = RuneError → sınır var
+ 		if leftOK && rightOK {
+ 			return true
+ 		}

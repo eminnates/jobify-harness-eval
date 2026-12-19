@@ -1,0 +1,30 @@
+diff --git a/api/Jobify.Api/Listings/ListingEndpoints.cs b/api/Jobify.Api/Listings/ListingEndpoints.cs
+index ada7316..baa737a 100644
+--- a/api/Jobify.Api/Listings/ListingEndpoints.cs
++++ b/api/Jobify.Api/Listings/ListingEndpoints.cs
+@@ -422,14 +422,14 @@ public static class ListingEndpoints
+         }
+         catch (Exception ex)
+         {
+-            logger.LogError(ex, "ApplicationSubmitted olayı gönderilemedi, başvuru geri alınıyor");
++            logger.LogError(ex, "ApplicationSubmitted olayı gönderilemedi, başvuru geri alınıyor {ApplicantEmail}", application.Email);
+             try
+             {
+                 await applications.DeleteAsync(id, application.Email, CancellationToken.None);
+             }
+             catch (Exception deleteEx)
+             {
+-                logger.LogError(deleteEx, "Başvuru geri alınamadı");
++                logger.LogError(deleteEx, "Başvuru geri alınamadı {ApplicantEmail}", application.Email);
+             }
+ 
+             return Results.Problem(
+@@ -437,7 +437,7 @@ public static class ListingEndpoints
+                 statusCode: StatusCodes.Status503ServiceUnavailable);
+         }
+ 
+-        logger.LogInformation("Başvuru alındı ve ApplicationSubmitted olayı gönderildi");
++        logger.LogInformation("Başvuru alındı ve ApplicationSubmitted olayı gönderildi {ApplicantEmail}", application.Email);
+         return Results.Accepted(
+             $"/api/listings/{id}/applications/{Uri.EscapeDataString(application.Email)}",
+             ApplicationResponse.From(application));

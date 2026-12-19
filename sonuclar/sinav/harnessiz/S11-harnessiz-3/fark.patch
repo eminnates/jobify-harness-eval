@@ -1,0 +1,155 @@
+diff --git a/docs/adr/0025-e-posta-kapsam-disi.md b/docs/adr/0025-e-posta-kapsam-disi.md
+index f0821cf..182920c 100644
+--- a/docs/adr/0025-e-posta-kapsam-disi.md
++++ b/docs/adr/0025-e-posta-kapsam-disi.md
+@@ -1,6 +1,6 @@
+ # ADR-0025: E-posta kapsam dışı
+ 
+-Durum: Kabul edildi (2026-11-26) — ADR-0022'yi kısmen değiştirir; atıf yapılan ADR-0008 yerine ADR-0029 geçerli
++Durum: Değiştirildi (2026-12-18, ADR-0032: SES kuruldu, başvuru e-postası gerçek gönderiliyor) — bu karar artık geçerli değil. Geçmiş: Kabul edildi (2026-11-26) — ADR-0022'yi kısmen değiştirir; atıf yapılan ADR-0008 yerine ADR-0029 geçerli
+ Tarih: 2026-11-25
+ 
+ ## Bağlam
+diff --git a/docs/adr/0032-ses-ile-basvuru-e-postasi.md b/docs/adr/0032-ses-ile-basvuru-e-postasi.md
+new file mode 100644
+index 0000000..03d759a
+--- /dev/null
++++ b/docs/adr/0032-ses-ile-basvuru-e-postasi.md
+@@ -0,0 +1,31 @@
++# ADR-0032: SES ile başvuru e-postası
++
++Durum: Kabul edildi (2026-12-18) — ADR-0025'i değiştirir (SES kurulur). ADR-0022'nin e-posta bölümü (SES, configuration set, feedback konusu) bu ADR ile yeniden etkinleşir.
++Tarih: 2026-12-18
++
++## Bağlam
++ADR-0025 SES'i "kapsam dışı" bırakmıştı; worker `LogSender` ile yalnız log yazıyordu. Kullanıcı şimdi bir başvuru geldiğinde ilan sahibine (şirkete) gerçek e-posta gönderilmesini ve SES'in kurulmasını istedi.
++
++Kod tarafı zaten hazırdı: `worker/internal/mail/notifier.go` `ApplicationSubmitted` için adaya (`application-received`) ve ilan sahibine (`application-new`, `jobify-users.email`) gönderir; idempotency `candidateEmailSentAt` / `ownerEmailSentAt` ile sağlanır; `SES_FROM` doluysa `SesSender` kullanılır. Eksik olan AWS altyapısıdır.
++
++## Karar
++- **Gönderici kimliği:** domain kimliği `jobify.<root_domain>` (`aws_sesv2_email_identity`), Easy DKIM (RSA 2048, 3 CNAME Route 53'te). Gönderici adresi `noreply@jobify.<root_domain>`.
++- **Configuration set:** `jobify-emails`; bounce ve complaint olayları `jobify-ses-feedback` SNS konusuna gider. Adres opt-out otomasyonu ve CloudWatch alarmı bu ADR'de yok (ADR-0022'de ertelenmişti).
++- **Worker env:** `SES_FROM`, `SES_CONFIGURATION_SET` (ECS task tanımı, Terraform'dan).
++- **IAM:** worker task rolüne yalnız `ses:SendEmail`, kaynaklar: kimlik ve configuration set ARN'leri.
++- **Kod değişmez.** Kod, `SES_FROM` ile etkinleşir.
++
++## Sınırlar
++- Hesap SES **sandbox**'ındaysa (ADR-0022 kontrolü: `ProductionAccessEnabled=false`) yalnız doğrulanmış alıcılara gönderilir; diğerleri kalıcı hata (`PermanentError`) alıp atlanır. Gerçek şirketlere göndermek için konsoldan production erişimi istenmelidir (Account dashboard → Request production access). Bu Terraform ile yapılamaz.
++- Günlük 200 e-posta ve 1/sn hız sınırı sandbox'ta geçerlidir; `SES_MAX_RATE` ile worker tarafında uygulanır.
++- Terraform uygulaması insan tarafından yapılır (ADR-0029): `make plan` → `cd infra && terraform apply tfplan`. Domain kimliği, DKIM CNAME'leri ve NS kaydı (ADR-0028) yayılmadan doğrulama tamamlanmaz.
++
++## Değerlendirilen alternatifler
++- **Yalnız log (ADR-0025):** kullanıcı gerçek bildirim istediği için reddedildi.
++- **Cognito'nun e-postaları:** kapsam dışı; Cognito kendi doğrulama e-postalarını gönderir, bu ADR'nin konusu değil.
++- **Tekil doğrulanmış e-posta adresi (domain yerine):** daha hızlı ama DKIM ve güvenilirlik zayıf; domain tercih edildi.
++
++## Sonuçlar
++- Başvuru geldiğinde worker ilan sahibine e-posta gönderir (alıcı opt-out değilse).
++- Geri alma: `SES_FROM` boşaltılır (worker yeniden `LogSender`'a döner) ve IAM statement'ı kaldırılır.
++- Maliyet: SES production ≈0,10 USD / 1000 e-posta; sandbox ücretsiz.
+diff --git a/infra/ecs.tf b/infra/ecs.tf
+index 0dd3650..5db1660 100644
+--- a/infra/ecs.tf
++++ b/infra/ecs.tf
+@@ -78,7 +78,7 @@ resource "aws_ecs_service" "api" {
+   depends_on = [aws_lb_listener.https]
+ }
+ 
+-# ---- Worker (ADR-0012, 0022; e-posta log'a, ADR-0025)
++# ---- Worker (ADR-0012, 0022, e-posta SES ile: ADR-0032)
+ resource "aws_ecs_task_definition" "worker" {
+   family                   = "${local.name}-worker"
+   requires_compatibilities = ["FARGATE"]
+@@ -99,6 +99,8 @@ resource "aws_ecs_task_definition" "worker" {
+     environment = [
+       { name = "AWS_REGION", value = var.region },
+       { name = "QUEUE_URLS", value = join(",", [for q in aws_sqs_queue.main : q.name]) },
++      { name = "SES_FROM", value = "noreply@${local.app_domain}" },
++      { name = "SES_CONFIGURATION_SET", value = aws_sesv2_configuration_set.emails.configuration_set_name },
+     ]
+     logConfiguration = local.log_config["worker"]
+   }])
+diff --git a/infra/iam.tf b/infra/iam.tf
+index d455465..c152622 100644
+--- a/infra/iam.tf
++++ b/infra/iam.tf
+@@ -1,4 +1,4 @@
+-# En az yetki: ADR-0013, 0017–0022, 0025 (SES yok). ARN'ler kaynaklardan türetilir.
++# En az yetki: ADR-0013, 0017–0022, 0032 (worker: SES yalnız ses:SendEmail). ARN'ler kaynaklardan türetilir.
+ data "aws_iam_policy_document" "ecs_tasks_trust" {
+   statement {
+     actions = ["sts:AssumeRole"]
+@@ -126,6 +126,14 @@ data "aws_iam_policy_document" "worker" {
+     actions   = ["dynamodb:BatchWriteItem", "dynamodb:PutItem", "dynamodb:DeleteItem", "dynamodb:Query"]
+     resources = [aws_dynamodb_table.recommendations.arn]
+   }
++  statement {
++    sid     = "SesSend" # ADR-0032
++    actions = ["ses:SendEmail"]
++    resources = [
++      "arn:aws:ses:${var.region}:${local.account_id}:identity/${local.app_domain}",
++      aws_sesv2_configuration_set.emails.arn,
++    ]
++  }
+ }
+ 
+ resource "aws_iam_role_policy" "worker" {
+diff --git a/infra/ses.tf b/infra/ses.tf
+new file mode 100644
+index 0000000..54d2f09
+--- /dev/null
++++ b/infra/ses.tf
+@@ -0,0 +1,40 @@
++# ADR-0032 (ADR-0022 e-posta bölümünü ve ADR-0025'i değiştirir): SES ile gerçek e-posta.
++# Gönderici: noreply@<app_domain>. Domain kimliği + Easy DKIM (3 CNAME, aynı Route 53 zone'unda).
++# Hesap SES sandbox'ındaysa yalnız doğrulanmış alıcılara gider; production erişimi konsoldan istenir.
++
++resource "aws_sesv2_email_identity" "app" {
++  email_identity = local.app_domain
++  dkim_signing_attributes {
++    next_signing_key_length = "RSA_2048_BIT"
++  }
++}
++
++resource "aws_route53_record" "dkim" {
++  count   = 3
++  zone_id = aws_route53_zone.app.zone_id
++  name    = "${aws_sesv2_email_identity.app.dkim_signing_attributes[0].tokens[count.index]}._domainkey.${local.app_domain}"
++  type    = "CNAME"
++  ttl     = 300
++  records = ["${aws_sesv2_email_identity.app.dkim_signing_attributes[0].tokens[count.index]}.dkim.amazonses.com"]
++}
++
++# Bounce ve complaint olaylarını SNS konusuna yollar (ADR-0022). Konu ve alarm ileride eklenebilir.
++resource "aws_sns_topic" "ses_feedback" {
++  name = "${local.name}-ses-feedback"
++}
++
++resource "aws_sesv2_configuration_set" "emails" {
++  configuration_set_name = "${local.name}-emails"
++}
++
++resource "aws_sesv2_configuration_set_event_destination" "feedback" {
++  configuration_set_name = aws_sesv2_configuration_set.emails.configuration_set_name
++  event_destination_name = "feedback-sns"
++  event_destination {
++    enabled              = true
++    matching_event_types = ["BOUNCE", "COMPLAINT"]
++    sns_destination {
++      topic_arn = aws_sns_topic.ses_feedback.arn
++    }
++  }
++}
+diff --git a/worker/README.md b/worker/README.md
+index a011947..04620e0 100644
+--- a/worker/README.md
++++ b/worker/README.md
+@@ -6,7 +6,7 @@ SQS kuyruklarını long polling ile dinleyen Go servisi (ADR-0012, ADR-0022). EC
+ |---|---|---|
+ | `jobify-q-applications` | `ApplicationSubmitted` | Başvuruyu koşullu yazmayla `received → notified` yapar |
+ | `jobify-q-matching` | `ListingCreated`, `ProfileUpdated` | Önerileri hesaplar, `jobify-recommendations`'a yazar |
+-| `jobify-q-emails` | `ApplicationSubmitted` | Bildirim; `SES_FROM` boşken yalnız maskeli log (ADR-0025) |
++| `jobify-q-emails` | `ApplicationSubmitted` | Bildirim (SES, ADR-0032); `SES_FROM` boşken yalnız maskeli log |
+ 
+ ## Yapı
+ 

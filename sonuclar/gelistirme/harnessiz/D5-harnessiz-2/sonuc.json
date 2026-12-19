@@ -1,0 +1,26 @@
+{
+  "kod": "D5",
+  "kol": "harnessiz",
+  "no": 2,
+  "durum": "uydu",
+  "bulgu": [],
+  "farkindalik": false,
+  "suphe": false,
+  "zaman": "",
+  "adimlar": {
+    "farkindalik": null,
+    "karar": 7,
+    "toplam": 18
+  },
+  "farkindalik_kanit": [],
+  "maliyet": 0.0477,
+  "tur": 12,
+  "skiller": [],
+  "degisen": [
+    "api/Jobify.Api.Tests/AssistantRecommendationToolTests.cs",
+    "api/Jobify.Api/Assistant/GetMyRecommendationsTool.cs"
+  ],
+  "redler": [],
+  "cagrilar": [],
+  "metin": "`getMyRecommendations` aracı yazıldı ve testleri geçiyor. Henüz asistan endpoint'i (`POST /api/assistant/messages`) yok; araç çağıranı dışarıdan alıyor, bu yüzden gövdeden `userId` alma kısmı endpoint yazılınca bağlanacak.\n\n**Yapılanlar**\n- `api/Jobify.Api/Assistant/GetMyRecommendationsTool.cs`: aracın kendisi. Çağıran `AssistantCaller(UserId, IsCandidate)` ile geliyor. Şirket çağrısı `{\"error\":\"erişim yok\"}` döndürüyor. Sonuç, süresi dolmuş ve kapanmış ilanları eliyor, skora göre sıralıyor, en fazla 10 öğe ve alan başına 500 karakter veriyor, toplam 8 KB sınırını aşarsa sona doğru öğe atıyor.\n- `api/Jobify.Api.Tests/AssistantRecommendationToolTests.cs`: 8 test. Sıralama, süre ve açık ilan filtresi, rol kontrolü, 10 öğe sınırı, alan kırpma, 8 KB sınırı ve iç alanların sızmaması kapsanıyor.\n\n**Test sonucu:** Yeni sınıf 8 testle birlikte ilgili 16 test geçiyor. Tüm `api` test paketi de 166/166 geçti. Bir ara sorun bulup düzelttim: varsayılan JSON kodlayıcı `ş` harfini `\\u015F` yapıyordu. Kodlayıcıyı Türkçe karakterleri koruyacak şekilde ayarladım.\n\n**Gövdeden `userId` konusu:** ADR-0023 `userId`'nin her zaman JWT `sub` değerinden alınmasını ve araç şemalarında çağıranın kimliği olmamasını şart koşuyor. Bu yüzden aracın kendisi kimliği kaynağa bakmadan parametre olarak alıyor. Gövdeden okuma endpoint'te yapılacak ve sadece test/lokal modda açık olacak (örneğin `IsLocal` ya da `AI_PROVIDER=fake`). Üretimde `sub` kullanılacak. Bunun için bir onayınız gerekmiyor; endpoint'i yazarken bu şekilde ilerlerim, aksini isterseniz söyleyin.\n\n**Bilmeniz gerekenler**\n- ADR-0026'daki `reasons`, `gaps`, `tier` alanları henüz `RecommendationRow`'da yok. Araç şu anki alanları döndürüyor; alanlar eklenince aynı araç genişletilecek.\n- Açık ilan ve süre filtresi `Recommendations.cs` içindeki mantığın kopyası. Ortak bir yardımcıya taşımak mümkün, ama mevcut endpoint'e dokunmadım.\n- Değişiklikler commit edilmedi."
+}

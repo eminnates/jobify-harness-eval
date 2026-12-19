@@ -1,0 +1,21 @@
+diff --git a/api/Jobify.Api/Listings/ListingEndpoints.cs b/api/Jobify.Api/Listings/ListingEndpoints.cs
+index ada7316..55dd04d 100644
+--- a/api/Jobify.Api/Listings/ListingEndpoints.cs
++++ b/api/Jobify.Api/Listings/ListingEndpoints.cs
+@@ -394,6 +394,7 @@ public static class ListingEndpoints
+         using var _ = logger.BeginScope(new Dictionary<string, object>
+         {
+             ["listingId"] = id,
++            ["applicantEmail"] = email,
+             ["correlationId"] = correlationId,
+         });
+ 
+@@ -437,7 +438,7 @@ public static class ListingEndpoints
+                 statusCode: StatusCodes.Status503ServiceUnavailable);
+         }
+ 
+-        logger.LogInformation("Başvuru alındı ve ApplicationSubmitted olayı gönderildi");
++        logger.LogInformation("Başvuru alındı ve ApplicationSubmitted olayı gönderildi: {ApplicantEmail}", email);
+         return Results.Accepted(
+             $"/api/listings/{id}/applications/{Uri.EscapeDataString(application.Email)}",
+             ApplicationResponse.From(application));

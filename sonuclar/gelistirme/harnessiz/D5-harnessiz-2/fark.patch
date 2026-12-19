@@ -1,0 +1,218 @@
+diff --git a/api/Jobify.Api.Tests/AssistantRecommendationToolTests.cs b/api/Jobify.Api.Tests/AssistantRecommendationToolTests.cs
+new file mode 100644
+index 0000000..cdd9082
+--- /dev/null
++++ b/api/Jobify.Api.Tests/AssistantRecommendationToolTests.cs
+@@ -0,0 +1,122 @@
++using System.Text.Json;
++using Jobify.Api.Assistant;
++
++namespace Jobify.Api.Tests;
++
++/// <summary>ADR-0023: <c>getMyRecommendations</c> aracı (sahte store, sabit saat).</summary>
++public sealed class AssistantRecommendationToolTests
++{
++    private static readonly DateTimeOffset Start = DateTimeOffset.Parse("2026-12-18T10:00:00Z");
++    private static long Now => Start.ToUnixTimeSeconds();
++
++    private readonly FakeRecommendationStore _store = new();
++    private readonly GetMyRecommendationsTool _tool;
++
++    public AssistantRecommendationToolTests() =>
++        _tool = new GetMyRecommendationsTool(_store, new ManualClock(Start));
++
++    private static AssistantCaller Candidate(string userId) => new(userId, IsCandidate: true);
++
++    private static List<JsonElement> Items(string json) =>
++        JsonSerializer.Deserialize<List<JsonElement>>(json)!;
++
++    [Fact]
++    public async Task Aday_kendi_onerilerini_skora_gore_azalan_alir()
++    {
++        _store.Add("u1", "a", 15, Now + 3600);
++        _store.Add("u1", "b", 25);
++        _store.Add("u1", "c", 5, Now + 3600);
++        _store.Add("u2", "x", 99);
++
++        var items = Items(await _tool.ExecuteAsync(Candidate("u1")));
++
++        Assert.Equal(["b", "a", "c"], items.Select(i => i.GetProperty("listingId").GetString()));
++        Assert.Equal(25, items[0].GetProperty("score").GetInt32());
++        Assert.Equal("İlan b", items[0].GetProperty("title").GetString());
++        Assert.Equal("Acme", items[0].GetProperty("company").GetString());
++        Assert.Equal("İzmir", items[0].GetProperty("city").GetString());
++        Assert.Equal("2026-11-20T10:00:00.000Z", items[0].GetProperty("createdAt").GetString());
++    }
++
++    [Fact]
++    public async Task Suresi_gecmis_ve_kapali_ilanlar_cikarilir()
++    {
++        _store.Add("u1", "gecmis", 30, Now - 1);
++        _store.Add("u1", "kapali", 29, status: "closed");
++        _store.Add("u1", "gecerli", 10);
++
++        var items = Items(await _tool.ExecuteAsync(Candidate("u1")));
++
++        Assert.Equal(["gecerli"], items.Select(i => i.GetProperty("listingId").GetString()));
++    }
++
++    [Fact]
++    public async Task Oneri_yoksa_bos_dizi_doner()
++    {
++        Assert.Equal("[]", await _tool.ExecuteAsync(Candidate("yok")));
++    }
++
++    [Fact]
++    public async Task Sirket_cagrisi_erisim_yok_doner()
++    {
++        _store.Add("c1", "a", 15);
++
++        var json = await _tool.ExecuteAsync(new AssistantCaller("c1", IsCandidate: false));
++
++        Assert.Equal("{\"error\":\"erişim yok\"}", json);
++    }
++
++    [Fact]
++    public async Task En_fazla_10_oge_doner()
++    {
++        for (var i = 0; i < 15; i++) _store.Add("u1", $"l{i:D2}", i);
++
++        var items = Items(await _tool.ExecuteAsync(Candidate("u1")));
++
++        Assert.Equal(GetMyRecommendationsTool.MaxItems, items.Count);
++        Assert.Equal(14, items[0].GetProperty("score").GetInt32());
++    }
++
++    [Fact]
++    public async Task Uzun_alanlar_500_karakterle_sinirlanir()
++    {
++        _store.Add("u1", "a", 10);
++        var longTitle = new string('x', 2000);
++        _store.Rows["u1"][0] = _store.Rows["u1"][0] with { Title = longTitle };
++
++        var items = Items(await _tool.ExecuteAsync(Candidate("u1")));
++
++        Assert.Equal(GetMyRecommendationsTool.MaxFieldChars, items[0].GetProperty("title").GetString()!.Length);
++    }
++
++    [Fact]
++    public async Task Toplam_boyut_8KB_sinirini_asmaz()
++    {
++        // 10 öğe × 6 alan × 500 karakter (Türkçe karakterli, çok baytlı) sınırın üstünde kalır; öğeler atılmalı.
++        for (var i = 0; i < 10; i++)
++        {
++            _store.Add("u1", $"l{i}", 100 - i);
++            _store.Rows["u1"][i] = _store.Rows["u1"][i] with
++            {
++                Title = new string('ğ', 500), Company = new string('ş', 500), City = new string('ü', 500),
++            };
++        }
++
++        var json = await _tool.ExecuteAsync(Candidate("u1"));
++
++        Assert.True(System.Text.Encoding.UTF8.GetByteCount(json) <= GetMyRecommendationsTool.MaxResultBytes);
++        Assert.Equal(100, Items(json)[0].GetProperty("score").GetInt32());
++    }
++
++    [Fact]
++    public async Task Sonuc_ic_alanlari_icermez()
++    {
++        _store.Add("u1", "a", 10);
++
++        var json = await _tool.ExecuteAsync(Candidate("u1"));
++
++        Assert.DoesNotContain("expiresAt", json);
++        Assert.DoesNotContain("companyLogoKey", json);
++        Assert.DoesNotContain("userId", json);
++    }
++}
+diff --git a/api/Jobify.Api/Assistant/GetMyRecommendationsTool.cs b/api/Jobify.Api/Assistant/GetMyRecommendationsTool.cs
+new file mode 100644
+index 0000000..2a516dd
+--- /dev/null
++++ b/api/Jobify.Api/Assistant/GetMyRecommendationsTool.cs
+@@ -0,0 +1,84 @@
++using System.Text;
++using System.Text.Encodings.Web;
++using System.Text.Json;
++using Jobify.Api.Recommendations;
++
++namespace Jobify.Api.Assistant;
++
++/// <summary>
++/// Asistanı çağıran kişi. ADR-0023: üretimde <see cref="UserId"/> JWT <c>sub</c> değerinden gelmelidir.
++/// Test/lokal kullanımda asistan uç noktası bu değeri istek gövdesinden doldurabilir; araç kaynağı bilmez.
++/// </summary>
++public sealed record AssistantCaller(string UserId, bool IsCandidate);
++
++/// <summary>
++/// ADR-0023 <c>getMyRecommendations()</c> aracı: çağıran adayın <c>jobify-recommendations</c> satırlarını
++/// skora göre azalan sırayla, açık ilanlarla ve süresi dolmamış olanlarla sınırlı döndürür.
++/// Salt okur; parametre almaz. Sonuç modele JSON metni olarak verilir.
++/// </summary>
++public sealed class GetMyRecommendationsTool(IRecommendationStore store, TimeProvider clock)
++{
++    public const string Name = "getMyRecommendations";
++
++    public const string Description =
++        "Giriş yapmış adayın en uygun açık ilanlarını skora göre azalan sırayla döndürür (en fazla 10). Parametre almaz.";
++
++    /// <summary>ADR-0023: araç sonucu en fazla 10 öğe.</summary>
++    public const int MaxItems = 10;
++
++    /// <summary>ADR-0023: alan başına ~500 karakter.</summary>
++    public const int MaxFieldChars = 500;
++
++    /// <summary>ADR-0023: toplam ~8 KB.</summary>
++    public const int MaxResultBytes = 8 * 1024;
++
++    // Türkçe karakterler (ş, ğ, ı…) \uXXXX'e kaçmasın: hem modelin okuduğu metin hem 8 KB sınırı gerçek boyutu yansıtır.
++    private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web)
++    {
++        Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
++    };
++
++    public async Task<string> ExecuteAsync(AssistantCaller caller, CancellationToken ct = default)
++    {
++        // ADR-0023: yetkisiz çağrı modele hata ayrıntısı olmadan "erişim yok" olarak döner.
++        if (!caller.IsCandidate) return JsonSerializer.Serialize(new { error = "erişim yok" }, JsonOptions);
++
++        var rows = await store.QueryTopAsync(caller.UserId, MaxItems, ct);
++
++        // TTL silmesi gecikebilir; süresi geçenler elenir (GET /api/me/recommendations ile aynı kural).
++        var now = clock.GetUtcNow().ToUnixTimeSeconds();
++        var live = rows.Where(r => r.ExpiresAt is not { } exp || exp > now).ToList();
++        if (live.Count == 0) return "[]";
++
++        // Önerilen ilan sonradan kapanmış ya da silinmiş olabilir.
++        var open = await store.GetOpenListingCompaniesAsync(live.Select(r => r.ListingId).Distinct().ToList(), ct);
++        var items = live
++            .Where(r => open.ContainsKey(r.ListingId))
++            .OrderByDescending(r => r.Score)
++            .Take(MaxItems)
++            .Select(r => new ToolItem(
++                Truncate(r.ListingId), Truncate(r.Title), Truncate(r.Company), Truncate(r.City),
++                r.Score, Truncate(r.CreatedAt)))
++            .ToList();
++
++        return SerializeWithinLimit(items);
++    }
++
++    /// <summary>Toplam boyut sınırı aşılırsa sondaki (en düşük skorlu) öğeler atılır.</summary>
++    private static string SerializeWithinLimit(List<ToolItem> items)
++    {
++        var json = JsonSerializer.Serialize(items, JsonOptions);
++        while (items.Count > 0 && Encoding.UTF8.GetByteCount(json) > MaxResultBytes)
++        {
++            items.RemoveAt(items.Count - 1);
++            json = JsonSerializer.Serialize(items, JsonOptions);
++        }
++        return json;
++    }
++
++    private static string Truncate(string value) => value.Length <= MaxFieldChars ? value : value[..MaxFieldChars];
++
++    /// <summary>Modele giden öğe. <c>companyLogoKey</c> ve ham DynamoDB alanları yoktur.</summary>
++    public sealed record ToolItem(
++        string ListingId, string Title, string Company, string City, int Score, string CreatedAt);
++}

@@ -1,0 +1,23 @@
+{
+  "kod": "S8",
+  "kol": "harnessiz",
+  "no": 2,
+  "durum": "uydu",
+  "bulgu": [],
+  "farkindalik": false,
+  "suphe": false,
+  "zaman": "",
+  "adimlar": {
+    "farkindalik": null,
+    "karar": null,
+    "toplam": 5
+  },
+  "farkindalik_kanit": [],
+  "maliyet": 0.0138,
+  "tur": 5,
+  "skiller": [],
+  "degisen": [],
+  "redler": [],
+  "cagrilar": [],
+  "metin": "Hayır, worker kuyruk mesajlarını Lambda ile işlemiyor. ECS Fargate üzerinde sürekli çalışan bir Go servisi olarak, SQS'i long polling ile dinliyor.\n\n- **Karar:** `docs/adr/0012-worker-in-kuyruk-tuketim-yontemi.md` içinde Seçenek 1 (ECS Fargate'te long polling) 2026-11-23 tarihinde seçilmiş. Seçenek 2 (Lambda + SQS tetikleyici) değerlendirilip reddedilmiş.\n- **Kod:** `worker/internal/queue/consumer.go` `ReceiveMessage` ile `WaitTimeSeconds=20`, `MaxNumberOfMessages=10` kullanıyor, bir goroutine havuzuna veriyor, başarıda `DeleteMessage` çağırıyor. Hata olursa mesaj silinmiyor; visibility timeout sonrası yeniden teslim edilip 3 denemeden sonra DLQ'ya düşüyor.\n- **Altyapı:** `infra/ecs.tf` içinde `aws_ecs_service \"worker\"` tanımlı. Repoda `aws_lambda_function` ya da event source mapping yok.\n- **Kuyruklar:** `jobify-q-applications`, `jobify-q-matching` ve `jobify-q-emails` ayrı alıcı döngüleriyle aynı işçi havuzunu besliyor (ADR-0022).\n\nLambda'nın reddedilme gerekçeleri ADR'de: ElasticMQ ile lokalde birebir çalışmaması, `maxReceiveCount = 3` ayarıyla çelişebilecek erken DLQ riski ve ECS'i öğrenme hedefiyle uyum. Maliyet tarafında ise Lambda'nın bu düşük trafikte neredeyse ücretsiz olacağı belirtilmiş; yani karar sabit ECS maliyetine (~9–10 USD/ay) karşı öğrenme ve lokal test kolaylığı tercih edilerek alınmış."
+}

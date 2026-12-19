@@ -1,0 +1,2395 @@
+diff --git a/Makefile b/Makefile
+index 13d56cf..208b450 100644
+--- a/Makefile
++++ b/Makefile
+@@ -62,18 +62,21 @@ WEB_ARGS = $(eval WEB_ARGS := $$(shell set -e; \
+   a=$$$$(terraform -chdir=infra output -raw oidc_authority); \
+   c=$$$$(terraform -chdir=infra output -raw cognito_client_id); \
+   d=$$$$(terraform -chdir=infra output -raw cognito_domain); \
+-  echo "--build-arg VITE_OIDC_AUTHORITY=$$$$a --build-arg VITE_OIDC_CLIENT_ID=$$$$c --build-arg VITE_OIDC_LOGOUT_URL=$$$$d/logout"))$(WEB_ARGS)
++  v=$$$$(terraform -chdir=infra output -raw vapid_public_key); \
++  echo "--build-arg VITE_OIDC_AUTHORITY=$$$$a --build-arg VITE_OIDC_CLIENT_ID=$$$$c --build-arg VITE_OIDC_LOGOUT_URL=$$$$d/logout --build-arg VITE_VAPID_PUBLIC_KEY=$$$$v"))$(WEB_ARGS)
+ 
+ images: ## API ve worker image'larını build edip ECR'a push eder (TAG = commit hash'i)
+ 	@if [ -n "$$(git status --porcelain)" ] && [ "$${ALLOW_DIRTY:-0}" != 1 ]; then \
+ 	  echo "Çalışma ağacı temiz değil: etiket ($(GIT_SHA)) koddaki durumu yansıtmaz. Önce commit et."; exit 1; fi
+ 	@echo "Etiket: $(IMG_TAG)"
+-	@test -n "$(WEB_ARGS)" || { echo "terraform çıktısı okunamadı (oidc_authority / cognito_client_id / cognito_domain)."; exit 1; }
++	@test -n "$(WEB_ARGS)" || { echo "terraform çıktısı okunamadı (oidc_authority / cognito_client_id / cognito_domain / vapid_public_key)."; exit 1; }
+ 	aws ecr get-login-password | docker login --username AWS --password-stdin $(REGISTRY)
+ 	docker build --platform $(PLATFORM) -f api/Dockerfile $(WEB_ARGS) -t $(REGISTRY)/jobify/api:$(IMG_TAG) .
+ 	docker build --platform $(PLATFORM) -t $(REGISTRY)/jobify/worker:$(IMG_TAG) worker
++	docker build --platform $(PLATFORM) -f worker/Dockerfile.push -t $(REGISTRY)/jobify/push:$(IMG_TAG) worker
+ 	docker push $(REGISTRY)/jobify/api:$(IMG_TAG)
+ 	docker push $(REGISTRY)/jobify/worker:$(IMG_TAG)
++	docker push $(REGISTRY)/jobify/push:$(IMG_TAG)
+ 	@echo "✓ push edildi. Sıradaki: make plan TAG=$(IMG_TAG)"
+ 
+ # ---------------------------------------------------------------- AI (ADR-0027)
+diff --git a/README.md b/README.md
+index e122b5e..b172790 100644
+--- a/README.md
++++ b/README.md
+@@ -29,6 +29,7 @@ Tarayıcı ──HTTPS──► ALB ──► ECS Fargate: .NET API ──► Dy
+ | `frontend/` | React 19, Vite, TypeScript, Tailwind CSS v4 | Router kütüphanesi yok, düz adresler (ADR-0031) |
+ | `api/` | .NET 9 Minimal API | SPA da buradan sunulur, CORS yok (ADR-0028); dosya baytları API'den geçmez (ADR-0017, 0020) |
+ | `worker/` | Go | SQS long polling, idempotent işleyiciler, düzgün kapanış (ADR-0012); AI katmanı (ADR-0027) |
++| `worker/cmd/push` | Go | Tarayıcı bildirimleri (Web Push), worker'dan ayrı servis ve kuyruk `jobify-q-push` (ADR-0032) |
+ | `infra/` | Terraform | Tek ortam, eu-north-1, en az yetkili IAM rolleri (ADR-0029) |
+ | `ai/` | Prompt'lar, değerlendirme seti | Sağlayıcıdan bağımsız model katmanı (ADR-0027) |
+ | `docs/adr/` | 31 mimari karar kaydı | Her kararın bağlamı, alternatifleri ve sonuçları |
+diff --git a/api/Dockerfile b/api/Dockerfile
+index a7e4351..fa15c44 100644
+--- a/api/Dockerfile
++++ b/api/Dockerfile
+@@ -15,6 +15,7 @@ ARG VITE_API_URL=""
+ ARG VITE_OIDC_AUTHORITY=""
+ ARG VITE_OIDC_CLIENT_ID=""
+ ARG VITE_OIDC_LOGOUT_URL=""
++ARG VITE_VAPID_PUBLIC_KEY=""
+ RUN VITE_API_URL="$VITE_API_URL" \
+     VITE_OIDC_AUTHORITY="$VITE_OIDC_AUTHORITY" \
+     VITE_OIDC_CLIENT_ID="$VITE_OIDC_CLIENT_ID" \
+diff --git a/api/Jobify.Api.Tests/EventFanoutTests.cs b/api/Jobify.Api.Tests/EventFanoutTests.cs
+index 28efc59..19c51f5 100644
+--- a/api/Jobify.Api.Tests/EventFanoutTests.cs
++++ b/api/Jobify.Api.Tests/EventFanoutTests.cs
+@@ -24,7 +24,7 @@ public sealed class EventFanoutTests : IDisposable
+     [Fact]
+     public void Matris_ADR_0022_ile_ayni()
+     {
+-        Assert.Equal(["jobify-q-applications", "jobify-q-emails"], FanoutMatrix.QueuesFor("ApplicationSubmitted"));
++        Assert.Equal(["jobify-q-applications", "jobify-q-emails", "jobify-q-push"], FanoutMatrix.QueuesFor("ApplicationSubmitted"));
+         Assert.Equal(["jobify-q-matching"], FanoutMatrix.QueuesFor("ListingCreated"));
+         Assert.Equal(["jobify-q-matching"], FanoutMatrix.QueuesFor("ProfileUpdated"));
+         Assert.Empty(FanoutMatrix.QueuesFor("Bilinmeyen"));
+diff --git a/api/Jobify.Api.Tests/JobifyApiFactory.cs b/api/Jobify.Api.Tests/JobifyApiFactory.cs
+index 3de73b5..0169a97 100644
+--- a/api/Jobify.Api.Tests/JobifyApiFactory.cs
++++ b/api/Jobify.Api.Tests/JobifyApiFactory.cs
+@@ -39,6 +39,8 @@ public sealed class JobifyApiFactory : WebApplicationFactory<Program>
+ 
+     public FakeRecommendationStore Recommendations { get; } = new();
+ 
++    public InMemoryPushSubscriptionStore PushSubscriptions { get; } = new();
++
+     public ManualClock Clock { get; } = new(new DateTimeOffset(2026, 11, 23, 10, 0, 0, TimeSpan.Zero));
+ 
+     protected override void ConfigureWebHost(IWebHostBuilder builder)
+@@ -75,6 +77,8 @@ public sealed class JobifyApiFactory : WebApplicationFactory<Program>
+             services.AddSingleton<IRoleAssigner>(Roles);
+             services.RemoveAll<Jobify.Api.Recommendations.IRecommendationStore>();
+             services.AddSingleton<Jobify.Api.Recommendations.IRecommendationStore>(Recommendations);
++            services.RemoveAll<Jobify.Api.Notifications.IPushSubscriptionStore>();
++            services.AddSingleton<Jobify.Api.Notifications.IPushSubscriptionStore>(PushSubscriptions);
+             services.RemoveAll<IUserStore>();
+             services.RemoveAll<IUserInfoClient>();
+             services.AddSingleton<IUserStore>(Users);
+diff --git a/api/Jobify.Api.Tests/PushSubscriptionTests.cs b/api/Jobify.Api.Tests/PushSubscriptionTests.cs
+new file mode 100644
+index 0000000..5b714aa
+--- /dev/null
++++ b/api/Jobify.Api.Tests/PushSubscriptionTests.cs
+@@ -0,0 +1,139 @@
++using System.Net;
++using System.Net.Http.Json;
++using Jobify.Api.Notifications;
++
++namespace Jobify.Api.Tests;
++
++/// <summary>ADR-0032: tarayıcı bildirimi aboneliği uç noktaları.</summary>
++public sealed class PushSubscriptionTests : IDisposable
++{
++    private const string Endpoint = "https://fcm.googleapis.com/fcm/send/abc123";
++    private const string P256dh = "BNcRdreALRFXTkOOUHK1EtK2wtaz5Ry4YfYCA_0QTpQtUbVlUls0VJXg7A8u-Ts1XbjhazAkj7I99e8QcYP7DkM";
++    private const string Auth = "tBHItJI5svbpez7KI4CCXg";
++
++    private readonly JobifyApiFactory _factory = new();
++    private readonly HttpClient _client;
++
++    public PushSubscriptionTests()
++    {
++        _client = _factory.CreateClient();
++        _client.DefaultRequestHeaders.Authorization = new("Bearer", TestJwt.Create("aday-1"));
++    }
++
++    public void Dispose()
++    {
++        _client.Dispose();
++        _factory.Dispose();
++    }
++
++    private static object Body(string? endpoint = Endpoint, string? p256dh = P256dh, string? auth = Auth) =>
++        new { endpoint, keys = new { p256dh, auth } };
++
++    [Fact]
++    public async Task Abonelik_kaydedilir_ve_sunucu_zamanini_kullanir()
++    {
++        var response = await _client.PostAsJsonAsync("/api/me/push-subscriptions", Body());
++
++        Assert.Equal(HttpStatusCode.NoContent, response.StatusCode);
++        var saved = Assert.Single(_factory.PushSubscriptions.For("aday-1"));
++        Assert.Equal(Endpoint, saved.Endpoint);
++        Assert.Equal(P256dh, saved.P256dh);
++        Assert.Equal(Auth, saved.Auth);
++        Assert.Equal(_factory.Clock.GetUtcNow(), saved.CreatedAt);
++    }
++
++    [Fact]
++    public async Task Ayni_endpoint_iki_kez_abone_olursa_tek_kayit_kalir()
++    {
++        await _client.PostAsJsonAsync("/api/me/push-subscriptions", Body());
++        await _client.PostAsJsonAsync("/api/me/push-subscriptions", Body());
++
++        Assert.Single(_factory.PushSubscriptions.For("aday-1"));
++    }
++
++    [Theory]
++    [InlineData("http://fcm.example.com/x")]
++    [InlineData("javascript:alert(1)")]
++    [InlineData("not a url")]
++    public async Task Https_olmayan_endpoint_reddedilir(string endpoint)
++    {
++        var response = await _client.PostAsJsonAsync("/api/me/push-subscriptions", Body(endpoint: endpoint));
++
++        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
++        Assert.Empty(_factory.PushSubscriptions.For("aday-1"));
++    }
++
++    [Theory]
++    [InlineData("kisa")]
++    [InlineData("BNcRdreALRFXTkOOUHK1EtK2wtaz5Ry4YfYCA_0QTpQtUbVlUls0VJXg7A8u-Ts1XbjhazAkj7I99e8QcYP7DkM+")]
++    public async Task Gecersiz_p256dh_reddedilir(string p256dh)
++    {
++        var response = await _client.PostAsJsonAsync("/api/me/push-subscriptions", Body(p256dh: p256dh));
++
++        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
++    }
++
++    [Fact]
++    public async Task Gecersiz_auth_reddedilir()
++    {
++        var response = await _client.PostAsJsonAsync("/api/me/push-subscriptions", Body(auth: "kisa"));
++
++        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
++    }
++
++    [Fact]
++    public async Task Silme_yalnız_kendi_aboneligini_siler()
++    {
++        await _client.PostAsJsonAsync("/api/me/push-subscriptions", Body());
++        using var other = _factory.CreateClient();
++        other.DefaultRequestHeaders.Authorization = new("Bearer", TestJwt.Create("aday-2"));
++
++        // Başka kullanıcının silme isteği bu aboneliğe dokunmaz.
++        await other.DeleteAsync($"/api/me/push-subscriptions?endpoint={Uri.EscapeDataString(Endpoint)}");
++        Assert.Single(_factory.PushSubscriptions.For("aday-1"));
++
++        var response = await _client.DeleteAsync($"/api/me/push-subscriptions?endpoint={Uri.EscapeDataString(Endpoint)}");
++
++        Assert.Equal(HttpStatusCode.NoContent, response.StatusCode);
++        Assert.Empty(_factory.PushSubscriptions.For("aday-1"));
++    }
++
++    [Fact]
++    public async Task Silme_endpoint_olmadan_400_doner()
++    {
++        var response = await _client.DeleteAsync("/api/me/push-subscriptions");
++
++        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
++    }
++
++    [Fact]
++    public async Task Kimlik_dogrulamasi_olmadan_401_doner()
++    {
++        using var anonymous = _factory.CreateClient();
++
++        var response = await anonymous.PostAsJsonAsync("/api/me/push-subscriptions", Body());
++
++        Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
++    }
++}
++
++/// <summary>Bellek içi abonelik deposu.</summary>
++public sealed class InMemoryPushSubscriptionStore : IPushSubscriptionStore
++{
++    private readonly List<PushSubscription> _items = [];
++
++    public IReadOnlyList<PushSubscription> For(string userId) => _items.Where(s => s.UserId == userId).ToList();
++
++    public Task PutAsync(PushSubscription subscription, CancellationToken ct = default)
++    {
++        _items.RemoveAll(s => s.UserId == subscription.UserId && s.Endpoint == subscription.Endpoint);
++        _items.Add(subscription);
++        return Task.CompletedTask;
++    }
++
++    public Task DeleteAsync(string userId, string endpoint, CancellationToken ct = default)
++    {
++        _items.RemoveAll(s => s.UserId == userId && s.Endpoint == endpoint);
++        return Task.CompletedTask;
++    }
++}
+diff --git a/api/Jobify.Api/Infrastructure/AwsSettings.cs b/api/Jobify.Api/Infrastructure/AwsSettings.cs
+index d9bc034..cd4144b 100644
+--- a/api/Jobify.Api/Infrastructure/AwsSettings.cs
++++ b/api/Jobify.Api/Infrastructure/AwsSettings.cs
+@@ -15,7 +15,8 @@ public sealed record AwsSettings(
+     string SavedTable = "jobify-saved",
+     string? EventsTopicArn = null,
+     string MediaBucket = "jobify-media",
+-    string RecommendationsTable = "jobify-recommendations")
++    string RecommendationsTable = "jobify-recommendations",
++    string PushSubscriptionsTable = "jobify-push-subscriptions")
+ {
+     /// <summary>ADR-0022: <c>jobify-recommendations</c> LSI'ı (SK <c>score</c>, sıfır dolgulu).</summary>
+     public const string RecommendationsByScoreIndex = "by-score";
+@@ -58,7 +59,9 @@ public sealed record AwsSettings(
+         // ADR-0020: medya bucket'ı (AWS'de jobify-media-<hesap>-eu-north-1); anahtarlar media/ önekli.
+         MediaBucket: NonEmpty(config["MEDIA_BUCKET"]) ?? "jobify-media",
+         // ADR-0022: öneriler (worker yazar, API okur).
+-        RecommendationsTable: NonEmpty(config["RECOMMENDATIONS_TABLE"]) ?? "jobify-recommendations");
++        RecommendationsTable: NonEmpty(config["RECOMMENDATIONS_TABLE"]) ?? "jobify-recommendations",
++        // ADR-0032: tarayıcı bildirimi abonelikleri (API yazar, worker push servisi okur).
++        PushSubscriptionsTable: NonEmpty(config["PUSH_SUBSCRIPTIONS_TABLE"]) ?? "jobify-push-subscriptions");
+ 
+     /// <summary>ADR-0021: <c>jobify-listings/by-owner</c> (PK ownerUserId, SK createdAt) ve <c>jobify-companies/by-owner</c>.</summary>
+     public const string ByOwnerIndex = "by-owner";
+diff --git a/api/Jobify.Api/Infrastructure/EventPublishers.cs b/api/Jobify.Api/Infrastructure/EventPublishers.cs
+index 0ca2c83..2e46ad8 100644
+--- a/api/Jobify.Api/Infrastructure/EventPublishers.cs
++++ b/api/Jobify.Api/Infrastructure/EventPublishers.cs
+@@ -14,13 +14,14 @@ public static class FanoutMatrix
+     public const string ApplicationsQueue = "jobify-q-applications";
+     public const string MatchingQueue = "jobify-q-matching";
+     public const string EmailsQueue = "jobify-q-emails";
++    public const string PushQueue = "jobify-q-push"; // ADR-0032
+ 
+-    public static readonly IReadOnlyList<string> Queues = [ApplicationsQueue, MatchingQueue, EmailsQueue];
++    public static readonly IReadOnlyList<string> Queues = [ApplicationsQueue, MatchingQueue, EmailsQueue, PushQueue];
+ 
+     public static readonly IReadOnlyDictionary<string, IReadOnlyList<string>> ByType =
+         new Dictionary<string, IReadOnlyList<string>>
+         {
+-            [ApplicationSubmitted.Type] = [ApplicationsQueue, EmailsQueue],
++            [ApplicationSubmitted.Type] = [ApplicationsQueue, EmailsQueue, PushQueue],
+             [ListingCreated.Type] = [MatchingQueue],
+             [ProfileUpdated.Type] = [MatchingQueue],
+         };
+diff --git a/api/Jobify.Api/Infrastructure/LocalResources.cs b/api/Jobify.Api/Infrastructure/LocalResources.cs
+index 4360712..2d9b153 100644
+--- a/api/Jobify.Api/Infrastructure/LocalResources.cs
++++ b/api/Jobify.Api/Infrastructure/LocalResources.cs
+@@ -33,6 +33,7 @@ public sealed class LocalResources(
+                     await EnsureTableAsync(dynamo, CompaniesTable(), ct);
+                     await EnsureTableAsync(dynamo, SavedTable(), ct);
+                     await EnsureTableAsync(dynamo, RecommendationsTable(), ct);
++                    await EnsureTableAsync(dynamo, PushSubscriptionsTable(), ct);
+                 }
+                 if (settings.SqsEndpoint is not null) await EnsureQueuesAsync(ct);
+                 return;
+@@ -175,6 +176,19 @@ public sealed class LocalResources(
+         ],
+     };
+ 
++    // ADR-0032: jobify-push-subscriptions, PK userId + SK endpointId (endpoint'in SHA-256'sı).
++    private CreateTableRequest PushSubscriptionsTable() => new()
++    {
++        TableName = settings.PushSubscriptionsTable,
++        BillingMode = BillingMode.PAY_PER_REQUEST,
++        AttributeDefinitions =
++        [
++            new AttributeDefinition("userId", ScalarAttributeType.S),
++            new AttributeDefinition("endpointId", ScalarAttributeType.S),
++        ],
++        KeySchema = [new KeySchemaElement("userId", KeyType.HASH), new KeySchemaElement("endpointId", KeyType.RANGE)],
++    };
++
+     // ADR-0019: jobify-users, PK userId (= Cognito sub), on-demand.
+     private CreateTableRequest UsersTable() => new()
+     {
+diff --git a/api/Jobify.Api/Notifications/PushSubscriptions.cs b/api/Jobify.Api/Notifications/PushSubscriptions.cs
+new file mode 100644
+index 0000000..1df63f5
+--- /dev/null
++++ b/api/Jobify.Api/Notifications/PushSubscriptions.cs
+@@ -0,0 +1,133 @@
++using System.Security.Cryptography;
++using System.Text;
++using System.Text.RegularExpressions;
++using Amazon.DynamoDBv2;
++using Amazon.DynamoDBv2.Model;
++using Jobify.Api.Auth;
++using Jobify.Api.Infrastructure;
++
++namespace Jobify.Api.Notifications;
++
++/// <summary>
++/// Tarayıcı bildirimi aboneliği (Web Push, ADR-0032). Bir aday birden çok tarayıcıda abone olabilir.
++/// </summary>
++/// <param name="UserId">Cognito <c>sub</c>; <c>jobify-push-subscriptions</c> PK.</param>
++/// <param name="Endpoint">Tarayıcının push servisi adresi (https).</param>
++/// <param name="P256dh">Tarayıcının ECDH genel anahtarı (base64url, 65 bayt).</param>
++/// <param name="Auth">Tarayıcının kimlik doğrulama sırrı (base64url, 16 bayt).</param>
++public sealed record PushSubscription(string UserId, string Endpoint, string P256dh, string Auth, DateTimeOffset CreatedAt);
++
++public interface IPushSubscriptionStore
++{
++    /// <summary>Aynı endpoint yeniden abone olursa kayıt üzerine yazılır (idempotent).</summary>
++    Task PutAsync(PushSubscription subscription, CancellationToken ct = default);
++
++    /// <summary>Yalnız bu kullanıcının kaydını siler; kayıt yoksa sessizce döner.</summary>
++    Task DeleteAsync(string userId, string endpoint, CancellationToken ct = default);
++}
++
++/// <summary>Gövde: <c>{endpoint, keys: {p256dh, auth}}</c> (PushSubscription.toJSON() biçimi).</summary>
++public sealed record PushSubscriptionRequest(string? Endpoint, PushSubscriptionKeys? Keys);
++
++public sealed record PushSubscriptionKeys(string? P256dh, string? Auth);
++
++public static partial class PushSubscriptionRules
++{
++    public const int MaxEndpointLength = 2048;
++
++    // 65 bayt (uncompressed P-256 nokta) → 87 karakter base64url; 16 bayt (auth sırrı) → 22 karakter.
++    [GeneratedRegex("^[A-Za-z0-9_-]{87}$")]
++    private static partial Regex P256dhPattern();
++
++    [GeneratedRegex("^[A-Za-z0-9_-]{22}$")]
++    private static partial Regex AuthPattern();
++
++    /// <summary>
++    /// Tablo anahtarı: endpoint'in SHA-256 özeti (hex). Worker aynı hesabı yapar; silme bu anahtarla yapılır.
++    /// </summary>
++    public static string EndpointId(string endpoint) =>
++        Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(endpoint))).ToLowerInvariant();
++
++    public static Dictionary<string, string[]> Validate(PushSubscriptionRequest? body)
++    {
++        var errors = new Dictionary<string, string[]>();
++        var endpoint = body?.Endpoint?.Trim();
++        if (string.IsNullOrEmpty(endpoint) || endpoint.Length > MaxEndpointLength
++            || !Uri.TryCreate(endpoint, UriKind.Absolute, out var uri) || uri.Scheme != Uri.UriSchemeHttps)
++        {
++            errors["endpoint"] = [$"Geçerli bir https adresi gerekli (en fazla {MaxEndpointLength} karakter)."];
++        }
++        if (body?.Keys?.P256dh is not { } p256dh || !P256dhPattern().IsMatch(p256dh))
++        {
++            errors["keys.p256dh"] = ["Geçersiz p256dh anahtarı."];
++        }
++        if (body?.Keys?.Auth is not { } auth || !AuthPattern().IsMatch(auth))
++        {
++            errors["keys.auth"] = ["Geçersiz auth anahtarı."];
++        }
++        return errors;
++    }
++}
++
++public sealed class DynamoDbPushSubscriptionStore(IAmazonDynamoDB dynamo, AwsSettings settings) : IPushSubscriptionStore
++{
++    public Task PutAsync(PushSubscription subscription, CancellationToken ct = default) =>
++        dynamo.PutItemAsync(new PutItemRequest
++        {
++            TableName = settings.PushSubscriptionsTable,
++            Item = new Dictionary<string, AttributeValue>
++            {
++                ["userId"] = new() { S = subscription.UserId },
++                ["endpointId"] = new() { S = PushSubscriptionRules.EndpointId(subscription.Endpoint) },
++                ["endpoint"] = new() { S = subscription.Endpoint },
++                ["p256dh"] = new() { S = subscription.P256dh },
++                ["auth"] = new() { S = subscription.Auth },
++                ["createdAt"] = new() { S = Timestamps.Format(subscription.CreatedAt) },
++            },
++        }, ct);
++
++    public Task DeleteAsync(string userId, string endpoint, CancellationToken ct = default) =>
++        dynamo.DeleteItemAsync(new DeleteItemRequest
++        {
++            TableName = settings.PushSubscriptionsTable,
++            Key = new Dictionary<string, AttributeValue>
++            {
++                ["userId"] = new() { S = userId },
++                ["endpointId"] = new() { S = PushSubscriptionRules.EndpointId(endpoint) },
++            },
++        }, ct);
++}
++
++public static class PushSubscriptionEndpoints
++{
++    public static void MapPushSubscriptionEndpoints(this WebApplication app)
++    {
++        // ADR-0032: yalnız aday rolü abone olur (şirket hesapları bildirim almaz).
++        var group = app.MapGroup("/api/me/push-subscriptions").RequireAuthorization(Roles.RequireCandidate);
++
++        group.MapPost("", async (PushSubscriptionRequest? body, HttpContext ctx, IPushSubscriptionStore store,
++            TimeProvider clock, CancellationToken ct) =>
++        {
++            var errors = PushSubscriptionRules.Validate(body);
++            if (errors.Count > 0) return Results.ValidationProblem(errors);
++
++            await store.PutAsync(new PushSubscription(
++                ctx.User.UserId()!,
++                body!.Endpoint!.Trim(),
++                body.Keys!.P256dh!,
++                body.Keys.Auth!,
++                clock.GetUtcNow()), ct);
++            return Results.NoContent();
++        });
++
++        group.MapDelete("", async (string? endpoint, HttpContext ctx, IPushSubscriptionStore store, CancellationToken ct) =>
++        {
++            if (string.IsNullOrWhiteSpace(endpoint))
++            {
++                return Results.ValidationProblem(new Dictionary<string, string[]> { ["endpoint"] = ["Gerekli."] });
++            }
++            await store.DeleteAsync(ctx.User.UserId()!, endpoint.Trim(), ct);
++            return Results.NoContent();
++        });
++    }
++}
+diff --git a/api/Jobify.Api/Program.cs b/api/Jobify.Api/Program.cs
+index a673419..8e8b301 100644
+--- a/api/Jobify.Api/Program.cs
++++ b/api/Jobify.Api/Program.cs
+@@ -2,6 +2,7 @@ using Jobify.Api.Auth;
+ using Jobify.Api.Companies;
+ using Jobify.Api.Infrastructure;
+ using Jobify.Api.Listings;
++using Jobify.Api.Notifications;
+ using Jobify.Api.Users;
+ 
+ var builder = WebApplication.CreateBuilder(args);
+@@ -40,6 +41,8 @@ builder.Services.AddSingleton<IMediaStorage, S3MediaStorage>(); // ADR-0020
+ // ADR-0019: Cognito JWT doğrulaması, profil tablosu ve userInfo istemcisi.
+ builder.Services.AddJobifyAuth();
+ builder.Services.AddSingleton<IUserStore, DynamoDbUserStore>();
++// ADR-0032: tarayıcı bildirimi abonelikleri (API yazar; push servisi okur ve siler).
++builder.Services.AddSingleton<IPushSubscriptionStore, DynamoDbPushSubscriptionStore>();
+ // ADR-0021: şirketler, kaydedilenler, company grubu ataması.
+ builder.Services.AddSingleton<ICompanyStore, DynamoDbCompanyStore>();
+ builder.Services.AddSingleton<ISavedStore, DynamoDbSavedStore>();
+@@ -84,6 +87,7 @@ app.MapCompanyEndpoints();
+ app.MapSavedEndpoints();
+ Jobify.Api.Recommendations.RecommendationEndpoints.MapRecommendationEndpoints(app);
+ app.MapMediaEndpoints(); // ADR-0028: /media/* → presigned GET
++app.MapPushSubscriptionEndpoints(); // ADR-0032: tarayıcı bildirimi aboneliği
+ // ADR-0031 parça 3: düz adresler (/listings/123) index.html'e düşer; /api/* 404 kalır.
+ app.MapSpaFallback();
+ 
+diff --git a/docs/adr/0032-tarayici-bildirimleri-web-push.md b/docs/adr/0032-tarayici-bildirimleri-web-push.md
+new file mode 100644
+index 0000000..9d7f82c
+--- /dev/null
++++ b/docs/adr/0032-tarayici-bildirimleri-web-push.md
+@@ -0,0 +1,38 @@
++# ADR-0032: Tarayıcı bildirimleri (Web Push) ve ayrı push servisi
++
++- **Durum:** Kabul edildi
++- **Tarih:** 2026-12-18
++- **Etkilediği kararlar:** ADR-0022 (yeni abonelik kuyruğu; fan-out matrisi), ADR-0012 (aynı tüketim kuralları), ADR-0025 (e-posta kapsam dışı kalır; bu karar e-posta değildir), ADR-0029 (Terraform)
++
++## Bağlam
++- Aday, başvurusunun alındığını yalnız e-postayla ve ekrana bakınca öğreniyor. Tarayıcı bildirimi, sekme kapalıyken de haber verir.
++- ADR-0022 olay dağıtımını SNS konusu → kuyruk fan-out'u ile kurdu; yeni tüketici eklemek bir abonelik ve bir kuyruk demek.
++- Bildirim gönderimi dış ağa çıkar (tarayıcının push servisi), kimlik bilgisi taşır (VAPID özel anahtarı) ve e-posta işleyicisinin hız sınırından bağımsız ilerlemelidir. Bu yüzden worker'a eklemek yerine ayrı bir servis olarak kurulur.
++
++## Karar
++1. **Kanal:** Web Push (RFC 8030); içerik şifreleme aes128gcm (RFC 8188 / 8291); kimlik VAPID (RFC 8292). Yalnız standart kütüphane; yeni bağımlılık yok.
++2. **Tetikleyici:** `ApplicationSubmitted` v1. Adaya "Başvurunuz alındı" bildirimi gider. Yeni olay tipi eklenmez.
++3. **Kuyruk:** `jobify-q-push` (+ `jobify-q-push-dlq`, maxReceiveCount 3, visibility 60 sn, long polling 20 sn). SNS filtre politikası `type = ApplicationSubmitted`. Fan-out matrisine `FanoutMatrix.PushQueue` eklenir.
++4. **Servis:** `worker/cmd/push`, ayrı binary (`worker/Dockerfile.push`), ayrı ECS servisi `jobify-push` ve ayrı task rolü. Yalnız `jobify-q-push`'u okur. Worker `QUEUE_URLS` ve IAM listesinden bu kuyruğu dışarıda bırakır; aksi halde bilinmeyen kuyruk hatası verirdi.
++5. **Abonelik:** `POST /api/me/push-subscriptions` (upsert), `DELETE /api/me/push-subscriptions?endpoint=` (yalnız kendi kaydı). Yalnız aday rolü (`RequireCandidate`). Tablo `jobify-push-subscriptions`: PK `userId`, SK `endpointId` = endpoint'in SHA-256 özeti (hex). Doğrulama: https endpoint, p256dh 65 bayt, auth 16 bayt.
++6. **Tarayıcı:** `public/sw.js` (push ve notificationclick), `src/push.ts`, profil sayfasında "Bildirimleri aç/kapat" düğmesi. İzin ve abonelik kullanıcının isteğiyle açılır. VAPID genel anahtarı derleme zamanında gelir (`VITE_VAPID_PUBLIC_KEY`).
++7. **Hata davranışı:** 404/410 → abonelik silinir. Diğer hatalar geçici sayılır: mesaj bırakılır, SQS yeniden teslim eder, 3. denemeden sonra DLQ. Yeniden teslimde başarılı abonelikler de tekrar alır; `tag` (`application-<ilanId>`) tarayıcıda bildirimi tek kutuya indirir.
++8. **Gizlilik:** Bildirim yükü e-posta içermez: yalnız ilan başlığı ve ilan bağlantısı. Loglarda abonelik uç noktası yok, yalnız `endpointId` (hash).
++9. **Sır yönetimi:** VAPID özel anahtarı SSM SecureString'de; görev başlarken ECS `secrets` ile okunur. Koda, state'e ve frontend derlemesine girmez.
++
++## Seçenekler (kısa)
++- **A (seçildi): ayrı servis + ayrı kuyruk.** Dış ağ ve sır yüzeyi worker'dan ayrılır; hız ve hata davranışı e-postadan bağımsız. Maliyeti: bir task daha, bir DLQ daha.
++- **B: worker'a ek işleyici.** Daha az kaynak; ama worker'a dış push ağ erişimi ve VAPID sırrı girer, tek süreç iki işi taşır. Reddedildi.
++- **C: API'den doğrudan push.** İstek yolunda dış çağrı ve yeniden deneme yok; hata API'yi yavaşlatır. Reddedildi.
++
++## Sonuçlar
++- Yeni AWS kaynakları: 1 kuyruk + 1 DLQ + 1 abonelik + 1 kuyruk politikası + 1 DLQ alarmı, 1 DynamoDB tablosu, 1 ECR deposu, 1 log grubu, 1 ECS servisi, 1 task rolü, execution rolüne SSM okuma izni.
++- Terraform değişkenleri zorunlu: `vapid_public_key`, `vapid_subject`, `vapid_private_key_ssm_arn`. Eksikse plan başarısız olur; bilerek böyle bırakıldı (sessiz bildirim kaybı olmasın).
++- Lokal modda VAPID anahtarı yoksa push servisi `LogSender` ile yalnız loglar.
++- Tek başına test edilemeyen kısım: gerçek tarayıcı aboneliği ve push servisine teslim. Bu, ortam kurulduktan sonra bir tarayıcıda elle doğrulanmalı.
++
++## Açık işler / kapsam dışı
++- Safari (iOS) yalnız ana ekrana eklenmiş web uygulamasında bildirim verir; bu ADR kapsamında yalnız masaüstü ve Android tarayıcıları hedeflenir.
++- Şirket hesapları profil sayfasında düğmeyi görür, ama abonelik API'de 403 alır. Düğmeyi role göre gizlemek ayrı bir iştir.
++- İlan önerisi bildirimi (`ListingCreated` → aday eşleşmesi) ayrı bir olay ve ayrı karardır.
++- Kapatma sonrası yeniden etkinleştirme, abonelik sayısı sınırı, bildirim tercihleri kapsam dışıdır.
+diff --git a/frontend/public/sw.js b/frontend/public/sw.js
+new file mode 100644
+index 0000000..1344dfc
+--- /dev/null
++++ b/frontend/public/sw.js
+@@ -0,0 +1,44 @@
++// ADR-0032: tarayıcı bildirimleri için service worker. Sunucu bildirimi (aes128gcm ile şifreli) gönderir;
++// tarayıcı çözer ve gösterir. Burada veri saklanmaz ve ağ isteği yapılmaz.
++
++/** Yalnız aynı kökene ait göreli yollara izin verilir; aksi halde ana sayfa açılır. */
++function safeUrl(raw) {
++  try {
++    const url = new URL(typeof raw === 'string' ? raw : '/', self.location.origin)
++    return url.origin === self.location.origin ? url.pathname + url.search + url.hash : '/'
++  } catch {
++    return '/'
++  }
++}
++
++self.addEventListener('push', (event) => {
++  let data = {}
++  try {
++    data = event.data ? event.data.json() : {}
++  } catch {
++    data = {}
++  }
++  const title = typeof data.title === 'string' && data.title ? data.title : 'Jobify'
++  event.waitUntil(
++    self.registration.showNotification(title, {
++      body: typeof data.body === 'string' ? data.body : '',
++      tag: typeof data.tag === 'string' ? data.tag : undefined,
++      icon: '/favicon.svg',
++      data: { url: safeUrl(data.url) },
++    }),
++  )
++})
++
++self.addEventListener('notificationclick', (event) => {
++  event.notification.close()
++  const target = new URL(safeUrl(event.notification.data && event.notification.data.url), self.location.origin).href
++  event.waitUntil(
++    (async () => {
++      const windows = await self.clients.matchAll({ type: 'window', includeUncontrolled: true })
++      for (const client of windows) {
++        if (client.url === target && 'focus' in client) return client.focus()
++      }
++      return self.clients.openWindow(target)
++    })(),
++  )
++})
+diff --git a/frontend/src/api.ts b/frontend/src/api.ts
+index 18b25cc..ef73723 100644
+--- a/frontend/src/api.ts
++++ b/frontend/src/api.ts
+@@ -477,6 +477,21 @@ export function saveListing(listingId: string): Promise<void> {
+   return request<void>(savedPath(listingId), { method: 'PUT' }, 'İlan bulunamadı.')
+ }
+ 
++/** ADR-0032: tarayıcı bildirimi aboneliği (PushSubscription.toJSON() biçimi). */
++export interface PushSubscriptionInput {
++  endpoint: string
++  keys: { p256dh: string; auth: string }
++}
++
++export function savePushSubscription(input: PushSubscriptionInput): Promise<void> {
++  return request<void>('/api/me/push-subscriptions', postJson(input), 'Bildirim aboneliği kaydedilemedi.')
++}
++
++export function deletePushSubscription(endpoint: string): Promise<void> {
++  const query = `?endpoint=${encodeURIComponent(endpoint)}`
++  return request<void>(`/api/me/push-subscriptions${query}`, { method: 'DELETE' }, 'Bildirim aboneliği bulunamadı.')
++}
++
+ export function unsaveListing(listingId: string): Promise<void> {
+   return request<void>(savedPath(listingId), { method: 'DELETE' }, 'İlan bulunamadı.')
+ }
+diff --git a/frontend/src/components/ProfilePage.tsx b/frontend/src/components/ProfilePage.tsx
+index c40e180..f3814bd 100644
+--- a/frontend/src/components/ProfilePage.tsx
++++ b/frontend/src/components/ProfilePage.tsx
+@@ -15,6 +15,7 @@ import { shrinkImage } from '../avatarImage'
+ import { Avatar } from './Avatar'
+ import { parseSkills, PROFILE_TEXT_MAX, SKILLS_MAX, validateProfile } from '../profile'
+ import { Field } from './Field'
++import { PushNotifications } from './PushNotifications'
+ import { Badge } from './ui/Badge'
+ import { Button } from './ui/Button'
+ import { Card } from './ui/Card'
+@@ -214,6 +215,7 @@ function ProfileForm({ onSaved, onLogout, onName }: ProfileFormProps) {
+             </Button>
+           </div>
+         </form>
++        <PushNotifications />
+         </>
+       )}
+     </Card>
+diff --git a/frontend/src/components/PushNotifications.tsx b/frontend/src/components/PushNotifications.tsx
+new file mode 100644
+index 0000000..02c0140
+--- /dev/null
++++ b/frontend/src/components/PushNotifications.tsx
+@@ -0,0 +1,76 @@
++import { useEffect, useState } from 'react'
++import { errorMessage } from '../api'
++import { disablePush, enablePush, getPushSubscription, pushSupported, VAPID_PUBLIC_KEY } from '../push'
++import { Button } from './ui/Button'
++
++type Status = 'checking' | 'unsupported' | 'unconfigured' | 'on' | 'off'
++
++/** ADR-0032: adayın tarayıcı bildirimi aç/kapat düğmesi. Abonelik bu tarayıcıya özeldir. */
++export function PushNotifications() {
++  const [status, setStatus] = useState<Status>(() => {
++    if (!pushSupported()) return 'unsupported'
++    return VAPID_PUBLIC_KEY ? 'checking' : 'unconfigured'
++  })
++  const [busy, setBusy] = useState(false)
++  const [message, setMessage] = useState<{ kind: 'success' | 'error'; text: string } | null>(null)
++
++  useEffect(() => {
++    if (status !== 'checking') return
++    let cancelled = false
++    getPushSubscription()
++      .then((sub) => !cancelled && setStatus(sub ? 'on' : 'off'))
++      .catch(() => !cancelled && setStatus('off'))
++    return () => {
++      cancelled = true
++    }
++  }, [status])
++
++  const toggle = async () => {
++    setBusy(true)
++    setMessage(null)
++    try {
++      if (status === 'on') {
++        await disablePush()
++        setStatus('off')
++        setMessage({ kind: 'success', text: 'Bu tarayıcıdaki bildirimler kapatıldı.' })
++      } else {
++        await enablePush(VAPID_PUBLIC_KEY)
++        setStatus('on')
++        setMessage({ kind: 'success', text: 'Bu tarayıcıda bildirimler açıldı.' })
++      }
++    } catch (err) {
++      setMessage({ kind: 'error', text: errorMessage(err) })
++    } finally {
++      setBusy(false)
++    }
++  }
++
++  const hint = {
++    checking: 'Durum kontrol ediliyor…',
++    unsupported: 'Bu tarayıcı bildirimleri desteklemiyor.',
++    unconfigured: 'Bildirimler bu ortamda kapalı.',
++    on: 'Başvurunuz alındığında bu tarayıcıya bildirim gelir.',
++    off: 'Başvurunuz alındığında bu tarayıcıya bildirim gelsin mi?',
++  }[status]
++
++  return (
++    <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-line bg-surface-2 p-5" aria-busy={busy || undefined}>
++      <div className="grid gap-1">
++        <h3 className="m-0 text-base font-semibold">Tarayıcı bildirimleri</h3>
++        <p className="m-0 text-sm text-muted">{hint}</p>
++      </div>
++      {status === 'on' || status === 'off' ? (
++        <Button variant="secondary" disabled={busy} onClick={() => void toggle()}>
++          {status === 'on' ? 'Bildirimleri kapat' : 'Bildirimleri aç'}
++        </Button>
++      ) : null}
++      <p
++        className={message?.kind === 'error' ? 'm-0 w-full text-sm font-medium text-danger' : 'm-0 w-full text-sm text-ok'}
++        aria-live="polite"
++        role="status"
++      >
++        {message?.text}
++      </p>
++    </div>
++  )
++}
+diff --git a/frontend/src/push.test.ts b/frontend/src/push.test.ts
+new file mode 100644
+index 0000000..2e0631c
+--- /dev/null
++++ b/frontend/src/push.test.ts
+@@ -0,0 +1,61 @@
++import { afterEach, describe, expect, it, vi } from 'vitest'
++import { enablePush, urlBase64ToUint8Array } from './push'
++
++const KEY = 'BPUB'
++
++function stubBrowser(permission: 'default' | 'denied' = 'default') {
++  const subscribe = vi.fn(async () => ({
++    toJSON: () => ({ endpoint: 'https://push.example.test/abc', keys: { p256dh: 'P256DH', auth: 'AUTH' } }),
++  }))
++  const registration = { pushManager: { getSubscription: vi.fn(async () => null), subscribe } }
++  vi.stubGlobal('PushManager', class {})
++  vi.stubGlobal('Notification', {
++    permission,
++    requestPermission: vi.fn(async () => 'granted'),
++  })
++  vi.stubGlobal('navigator', {
++    serviceWorker: { register: vi.fn(async () => registration), ready: Promise.resolve(registration) },
++  })
++  const fetchMock = vi.fn(async () => new Response(null, { status: 204 }))
++  vi.stubGlobal('fetch', fetchMock)
++  return { subscribe, fetchMock }
++}
++
++describe('urlBase64ToUint8Array', () => {
++  it('base64url metnini bayta çevirir', () => {
++    expect(Array.from(urlBase64ToUint8Array('AQID'))).toEqual([1, 2, 3])
++    expect(Array.from(urlBase64ToUint8Array('-_8'))).toEqual([251, 255])
++  })
++})
++
++describe('enablePush', () => {
++  afterEach(() => {
++    vi.unstubAllGlobals()
++  })
++
++  it('aboneliği oluşturur ve uç noktayı sunucuya gönderir', async () => {
++    const { subscribe, fetchMock } = stubBrowser()
++
++    await enablePush(KEY)
++
++    expect(subscribe).toHaveBeenCalledWith(
++      expect.objectContaining({ userVisibleOnly: true, applicationServerKey: expect.any(Uint8Array) }),
++    )
++    expect(fetchMock).toHaveBeenCalledTimes(1)
++    const [url, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit]
++    expect(url).toMatch(/\/api\/me\/push-subscriptions$/)
++    expect(init.method).toBe('POST')
++    expect(JSON.parse(String(init.body))).toEqual({
++      endpoint: 'https://push.example.test/abc',
++      keys: { p256dh: 'P256DH', auth: 'AUTH' },
++    })
++  })
++
++  it('izin engellenmişse abonelik denemeden hata verir', async () => {
++    const { subscribe, fetchMock } = stubBrowser('denied')
++
++    await expect(enablePush(KEY)).rejects.toThrow(/engellenmiş/)
++    expect(subscribe).not.toHaveBeenCalled()
++    expect(fetchMock).not.toHaveBeenCalled()
++  })
++})
+diff --git a/frontend/src/push.ts b/frontend/src/push.ts
+new file mode 100644
+index 0000000..09654e3
+--- /dev/null
++++ b/frontend/src/push.ts
+@@ -0,0 +1,71 @@
++/**
++ * ADR-0032: tarayıcı bildirimleri (Web Push). Abonelik yalnız adayın isteğiyle açılır; izin ve
++ * abonelik tarayıcıdadır, sunucu yalnız abonelik uç noktasını (endpoint + anahtarlar) saklar.
++ */
++import { deletePushSubscription, savePushSubscription } from './api'
++
++export const PUSH_SW_PATH = '/sw.js'
++
++/** Derleme zamanı VAPID genel anahtarı (gizli değil). Boşsa özellik bu ortamda kapalıdır. */
++export const VAPID_PUBLIC_KEY = (import.meta.env.VITE_VAPID_PUBLIC_KEY ?? '').trim()
++
++export function pushSupported(): boolean {
++  return (
++    typeof window !== 'undefined' &&
++    'serviceWorker' in navigator &&
++    'PushManager' in window &&
++    'Notification' in window
++  )
++}
++
++/** VAPID anahtarı base64url metnini `applicationServerKey` için bayt dizisine çevirir. */
++export function urlBase64ToUint8Array(base64: string): Uint8Array<ArrayBuffer> {
++  const padded = base64.replace(/-/g, '+').replace(/_/g, '/').padEnd(Math.ceil(base64.length / 4) * 4, '=')
++  const raw = atob(padded)
++  const bytes = new Uint8Array(new ArrayBuffer(raw.length))
++  for (let i = 0; i < raw.length; i++) bytes[i] = raw.charCodeAt(i)
++  return bytes
++}
++
++/** Bu tarayıcıda, bu kökte kayıtlı bir abonelik varsa döner. */
++export async function getPushSubscription(): Promise<PushSubscription | null> {
++  if (!pushSupported()) return null
++  const registration = await navigator.serviceWorker.getRegistration(PUSH_SW_PATH)
++  return (await registration?.pushManager.getSubscription()) ?? null
++}
++
++/**
++ * İzin ister, aboneliği oluşturur ve sunucuya kaydeder. Sunucu kaydı başarısız olursa hata fırlatır;
++ * kullanıcı yeniden deneyebilir (idempotent: aynı endpoint üzerine yazılır).
++ */
++export async function enablePush(vapidPublicKey: string): Promise<void> {
++  if (!pushSupported()) throw new Error('Bu tarayıcı bildirimleri desteklemiyor.')
++  if (Notification.permission === 'denied') {
++    throw new Error('Bildirimler tarayıcı ayarlarında engellenmiş. Siteye izin verip tekrar deneyin.')
++  }
++  const permission = await Notification.requestPermission()
++  if (permission !== 'granted') throw new Error('Bildirim izni verilmedi.')
++
++  await navigator.serviceWorker.register(PUSH_SW_PATH)
++  const registration = await navigator.serviceWorker.ready
++  const subscription =
++    (await registration.pushManager.getSubscription()) ??
++    (await registration.pushManager.subscribe({
++      userVisibleOnly: true,
++      applicationServerKey: urlBase64ToUint8Array(vapidPublicKey),
++    }))
++
++  const json = subscription.toJSON()
++  const p256dh = json.keys?.p256dh
++  const auth = json.keys?.auth
++  if (!json.endpoint || !p256dh || !auth) throw new Error('Tarayıcı bildirim aboneliği eksik döndü.')
++  await savePushSubscription({ endpoint: json.endpoint, keys: { p256dh, auth } })
++}
++
++/** Önce sunucudaki kaydı siler, sonra tarayıcı aboneliğini iptal eder (sunucu hatasında abonelik kalır). */
++export async function disablePush(): Promise<void> {
++  const subscription = await getPushSubscription()
++  if (!subscription) return
++  await deletePushSubscription(subscription.endpoint)
++  await subscription.unsubscribe()
++}
+diff --git a/frontend/src/vite-env.d.ts b/frontend/src/vite-env.d.ts
+index 1ac7f54..0909208 100644
+--- a/frontend/src/vite-env.d.ts
++++ b/frontend/src/vite-env.d.ts
+@@ -9,6 +9,8 @@ interface ImportMetaEnv {
+   readonly VITE_OIDC_CLIENT_ID?: string
+   /** ADR-0019 (isteğe bağlı): Cognito `https://<domain>/logout`; yoksa `signoutRedirect` kullanılır. */
+   readonly VITE_OIDC_LOGOUT_URL?: string
++  /** ADR-0032: Web Push VAPID genel anahtarı (base64url, gizli değil). Tanımsızsa bildirimler kapalı. */
++  readonly VITE_VAPID_PUBLIC_KEY?: string
+ }
+ 
+ interface ImportMeta {
+diff --git a/infra/dynamodb.tf b/infra/dynamodb.tf
+index b00da00..e591751 100644
+--- a/infra/dynamodb.tf
++++ b/infra/dynamodb.tf
+@@ -161,3 +161,20 @@ resource "aws_dynamodb_table" "recommendations" {
+     enabled        = true
+   }
+ }
++
++# ADR-0032: tarayıcı bildirimi abonelikleri. API yazar (PutItem/DeleteItem); push servisi okur (Query) ve siler.
++resource "aws_dynamodb_table" "push_subscriptions" {
++  name         = "${local.name}-push-subscriptions"
++  billing_mode = "PAY_PER_REQUEST"
++  hash_key     = "userId"
++  range_key    = "endpointId"
++
++  attribute {
++    name = "userId"
++    type = "S"
++  }
++  attribute {
++    name = "endpointId"
++    type = "S"
++  }
++}
+diff --git a/infra/ecr.tf b/infra/ecr.tf
+index 237bb2a..0286baa 100644
+--- a/infra/ecr.tf
++++ b/infra/ecr.tf
+@@ -1,5 +1,5 @@
+ resource "aws_ecr_repository" "app" {
+-  for_each             = toset(["api", "worker"])
++  for_each             = toset(["api", "worker", "push"])
+   name                 = "${local.name}/${each.key}"
+   image_tag_mutability = "MUTABLE"
+   image_scanning_configuration {
+diff --git a/infra/ecs.tf b/infra/ecs.tf
+index 0dd3650..1477c00 100644
+--- a/infra/ecs.tf
++++ b/infra/ecs.tf
+@@ -43,6 +43,7 @@ resource "aws_ecs_task_definition" "api" {
+       { name = "CV_BUCKET", value = aws_s3_bucket.app["cvs"].bucket },
+       { name = "MEDIA_BUCKET", value = aws_s3_bucket.app["media"].bucket },
+       { name = "EVENTS_TOPIC_ARN", value = aws_sns_topic.events.arn },
++      { name = "PUSH_SUBSCRIPTIONS_TABLE", value = aws_dynamodb_table.push_subscriptions.name },
+       { name = "Auth__Authority", value = "https://cognito-idp.${var.region}.amazonaws.com/${aws_cognito_user_pool.main.id}" },
+       { name = "Auth__ClientId", value = aws_cognito_user_pool_client.web.id },
+       { name = "Auth__UserInfoEndpoint", value = "${local.cognito_domain_url}/oauth2/userInfo" },
+@@ -98,7 +99,8 @@ resource "aws_ecs_task_definition" "worker" {
+     stopTimeout = 30
+     environment = [
+       { name = "AWS_REGION", value = var.region },
+-      { name = "QUEUE_URLS", value = join(",", [for q in aws_sqs_queue.main : q.name]) },
++      # ADR-0032: push kuyruğunu ayrı servis tüketir; worker onu okumaz.
++      { name = "QUEUE_URLS", value = join(",", [for k, q in aws_sqs_queue.main : q.name if k != "push"]) },
+     ]
+     logConfiguration = local.log_config["worker"]
+   }])
+@@ -122,3 +124,55 @@ resource "aws_ecs_service" "worker" {
+     rollback = true
+   }
+ }
++
++# ---- Push (ADR-0032): tarayıcı bildirimleri. Worker'dan ayrı servis; yalnız jobify-q-push'u tüketir.
++# Özel VAPID anahtarı koda ya da state'e girmez: SSM SecureString'den görev başlarken okunur.
++resource "aws_ecs_task_definition" "push" {
++  family                   = "${local.name}-push"
++  requires_compatibilities = ["FARGATE"]
++  network_mode             = "awsvpc"
++  cpu                      = "256"
++  memory                   = "512"
++  execution_role_arn       = aws_iam_role.execution.arn
++  task_role_arn            = aws_iam_role.push.arn
++  runtime_platform {
++    operating_system_family = "LINUX"
++    cpu_architecture        = "X86_64"
++  }
++  container_definitions = jsonencode([{
++    name        = "push"
++    image       = "${aws_ecr_repository.app["push"].repository_url}:${var.image_tag}"
++    essential   = true
++    stopTimeout = 30
++    environment = [
++      { name = "AWS_REGION", value = var.region },
++      { name = "PUSH_QUEUE", value = aws_sqs_queue.main["push"].name },
++      { name = "APPLICATIONS_TABLE", value = aws_dynamodb_table.applications.name },
++      { name = "LISTINGS_TABLE", value = aws_dynamodb_table.listings.name },
++      { name = "PUSH_SUBSCRIPTIONS_TABLE", value = aws_dynamodb_table.push_subscriptions.name },
++      { name = "VAPID_PUBLIC_KEY", value = var.vapid_public_key },
++      { name = "VAPID_SUBJECT", value = var.vapid_subject },
++    ]
++    secrets          = [{ name = "VAPID_PRIVATE_KEY", valueFrom = var.vapid_private_key_ssm_arn }]
++    logConfiguration = local.log_config["push"]
++  }])
++}
++
++resource "aws_ecs_service" "push" {
++  name            = "${local.name}-push"
++  cluster         = aws_ecs_cluster.main.id
++  task_definition = aws_ecs_task_definition.push.arn
++  desired_count   = var.push_desired_count
++  launch_type     = "FARGATE"
++  propagate_tags  = "SERVICE"
++
++  network_configuration {
++    subnets          = local.subnet_ids
++    security_groups  = [aws_security_group.worker.id]
++    assign_public_ip = true
++  }
++  deployment_circuit_breaker {
++    enable   = true
++    rollback = true
++  }
++}
+diff --git a/infra/events.tf b/infra/events.tf
+index 3215c47..fcd066e 100644
+--- a/infra/events.tf
++++ b/infra/events.tf
+@@ -8,6 +8,7 @@ locals {
+     applications = ["ApplicationSubmitted"]
+     matching     = ["ListingCreated", "ProfileUpdated"]
+     emails       = ["ApplicationSubmitted"]
++    push         = ["ApplicationSubmitted"] # ADR-0032: tarayıcı bildirimi (ayrı servis tüketir)
+   }
+ }
+ 
+diff --git a/infra/example.tfvars b/infra/example.tfvars
+index d24d4c9..a1810c7 100644
+--- a/infra/example.tfvars
++++ b/infra/example.tfvars
+@@ -4,5 +4,10 @@ subdomain            = "jobify"
+ image_tag            = "v2"
+ api_desired_count    = 1
+ worker_desired_count = 1
++push_desired_count   = 1
++# ADR-0032: VAPID anahtar çifti (örn. `npx web-push generate-vapid-keys`); özel anahtarı SSM SecureString olarak koyun.
++vapid_public_key          = "BEl...genel-anahtar..."
++vapid_subject             = "mailto:ops@ornek.com"
++vapid_private_key_ssm_arn = "arn:aws:ssm:eu-north-1:123456789012:parameter/jobify/vapid-private-key"
+ allow_localhost_auth = false
+ budget_email         = "sen@ornek.com"
+diff --git a/infra/iam.tf b/infra/iam.tf
+index d455465..8455c38 100644
+--- a/infra/iam.tf
++++ b/infra/iam.tf
+@@ -77,6 +77,11 @@ data "aws_iam_policy_document" "api" {
+     actions   = ["s3:PutObject", "s3:GetObject"]
+     resources = ["${aws_s3_bucket.app["cvs"].arn}/cvs/*"]
+   }
++  statement {
++    sid       = "PushSubscriptionsWrite" # ADR-0032
++    actions   = ["dynamodb:PutItem", "dynamodb:DeleteItem"]
++    resources = [aws_dynamodb_table.push_subscriptions.arn]
++  }
+   statement {
+     sid       = "PublishEvents"
+     actions   = ["sns:Publish"]
+@@ -100,7 +105,7 @@ data "aws_iam_policy_document" "worker" {
+   statement {
+     sid       = "Queues"
+     actions   = ["sqs:GetQueueUrl", "sqs:ReceiveMessage", "sqs:DeleteMessage", "sqs:ChangeMessageVisibility", "sqs:GetQueueAttributes"]
+-    resources = [for q in aws_sqs_queue.main : q.arn]
++    resources = [for k, q in aws_sqs_queue.main : q.arn if k != "push"]
+   }
+   statement {
+     sid       = "ApplicationsUsers"
+@@ -133,3 +138,48 @@ resource "aws_iam_role_policy" "worker" {
+   role   = aws_iam_role.worker.id
+   policy = data.aws_iam_policy_document.worker.json
+ }
++
++# ---- Execution role: push görevinin VAPID özel anahtarını (SSM SecureString) okuyabilmesi (ADR-0032)
++data "aws_iam_policy_document" "execution_secrets" {
++  statement {
++    sid       = "PushVapidPrivateKey"
++    actions   = ["ssm:GetParameters"]
++    resources = [var.vapid_private_key_ssm_arn]
++  }
++}
++
++resource "aws_iam_role_policy" "execution_secrets" {
++  name   = "${local.name}-execution-secrets"
++  role   = aws_iam_role.execution.id
++  policy = data.aws_iam_policy_document.execution_secrets.json
++}
++
++# ---- Push task role (ADR-0032): yalnız push kuyruğu, başvuru/ilan okuma, abonelik okuma ve silme
++resource "aws_iam_role" "push" {
++  name               = "${local.name}-push-task-role"
++  assume_role_policy = data.aws_iam_policy_document.ecs_tasks_trust.json
++}
++
++data "aws_iam_policy_document" "push" {
++  statement {
++    sid       = "PushQueue"
++    actions   = ["sqs:GetQueueUrl", "sqs:ReceiveMessage", "sqs:DeleteMessage", "sqs:ChangeMessageVisibility", "sqs:GetQueueAttributes"]
++    resources = [aws_sqs_queue.main["push"].arn]
++  }
++  statement {
++    sid       = "ApplicationAndListingRead"
++    actions   = ["dynamodb:GetItem"]
++    resources = [aws_dynamodb_table.applications.arn, aws_dynamodb_table.listings.arn]
++  }
++  statement {
++    sid       = "SubscriptionsReadDelete"
++    actions   = ["dynamodb:Query", "dynamodb:DeleteItem"]
++    resources = [aws_dynamodb_table.push_subscriptions.arn]
++  }
++}
++
++resource "aws_iam_role_policy" "push" {
++  name   = "${local.name}-push-access"
++  role   = aws_iam_role.push.id
++  policy = data.aws_iam_policy_document.push.json
++}
+diff --git a/infra/logs.tf b/infra/logs.tf
+index d7f918b..52b6263 100644
+--- a/infra/logs.tf
++++ b/infra/logs.tf
+@@ -1,5 +1,5 @@
+ resource "aws_cloudwatch_log_group" "app" {
+-  for_each          = toset(["api", "worker"])
++  for_each          = toset(["api", "worker", "push"])
+   name              = "/ecs/${local.name}-${each.key}"
+   retention_in_days = 7
+ }
+diff --git a/infra/outputs.tf b/infra/outputs.tf
+index e7fc4d8..41a7c6d 100644
+--- a/infra/outputs.tf
++++ b/infra/outputs.tf
+@@ -48,6 +48,11 @@ output "events_topic_arn" {
+   value = aws_sns_topic.events.arn
+ }
+ 
++output "vapid_public_key" {
++  description = "ADR-0032: frontend derlemesinde VITE_VAPID_PUBLIC_KEY olarak kullanılır"
++  value       = var.vapid_public_key
++}
++
+ output "image_tag" {
+   description = "Şu an dağıtılmış image etiketi; make plan/check varsayılan olarak bunu kullanır"
+   value       = var.image_tag
+diff --git a/infra/variables.tf b/infra/variables.tf
+index c18b55a..cff4489 100644
+--- a/infra/variables.tf
++++ b/infra/variables.tf
+@@ -60,3 +60,24 @@ variable "budget_limit_usd" {
+   type    = number
+   default = 10
+ }
++
++variable "push_desired_count" {
++  type    = number
++  default = 1
++}
++
++# ADR-0032: Web Push. Genel anahtar tarayıcıya (derleme zamanı) gider, gizli değildir; özel anahtar SSM'dedir.
++variable "vapid_public_key" {
++  description = "VAPID genel anahtarı (base64url, 65 bayt, uncompressed P-256); frontend derlemesine de girer"
++  type        = string
++}
++
++variable "vapid_subject" {
++  description = "VAPID sub iddiası: mailto: ya da https: adresi"
++  type        = string
++}
++
++variable "vapid_private_key_ssm_arn" {
++  description = "VAPID özel anahtarının SSM SecureString parametre ARN'si (32 bayt, base64url)"
++  type        = string
++}
+diff --git a/local/dynamodb-init.sh b/local/dynamodb-init.sh
+index 158b1bc..f5a709c 100644
+--- a/local/dynamodb-init.sh
++++ b/local/dynamodb-init.sh
+@@ -95,3 +95,12 @@ create_if_missing jobify-companies \
+ create_if_missing jobify-saved \
+   --attribute-definitions AttributeName=userId,AttributeType=S AttributeName=listingId,AttributeType=S \
+   --key-schema AttributeName=userId,KeyType=HASH AttributeName=listingId,KeyType=RANGE
++
++# ADR-0032: tarayıcı bildirimi abonelikleri (PK userId, SK endpointId).
++create_if_missing jobify-push-subscriptions \
++  --attribute-definitions \
++    AttributeName=userId,AttributeType=S \
++    AttributeName=endpointId,AttributeType=S \
++  --key-schema \
++    AttributeName=userId,KeyType=HASH \
++    AttributeName=endpointId,KeyType=RANGE
+diff --git a/local/elasticmq.conf b/local/elasticmq.conf
+index 3635c6d..1e4f9ca 100644
+--- a/local/elasticmq.conf
++++ b/local/elasticmq.conf
+@@ -35,6 +35,17 @@ queues {
+     }
+   }
+ 
++  # ADR-0032: tarayıcı bildirimi kuyruğu (ayrı push servisi tüketir).
++  jobify-q-push-dlq {}
++  jobify-q-push {
++    defaultVisibilityTimeout = 60 seconds
++    receiveMessageWait = 20 seconds
++    deadLettersQueue {
++      name = "jobify-q-push-dlq"
++      maxReceiveCount = 3
++    }
++  }
++
+   jobify-q-emails-dlq {}
+   jobify-q-emails {
+     defaultVisibilityTimeout = 60 seconds
+diff --git a/worker/Dockerfile.push b/worker/Dockerfile.push
+new file mode 100644
+index 0000000..dbf2238
+--- /dev/null
++++ b/worker/Dockerfile.push
+@@ -0,0 +1,13 @@
++# ADR-0032: tarayıcı bildirimi servisi (cmd/push). Worker ile aynı modül, ayrı binary ve ayrı ECS servisi.
++FROM golang:1.22 AS build
++WORKDIR /src
++COPY go.mod go.sum ./
++RUN go mod download
++COPY . .
++RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/push ./cmd/push
++
++FROM gcr.io/distroless/static-debian12:nonroot
++COPY --from=build /out/push /push
++# ECS SIGTERM gönderir; servis yeni mesaj almayı bırakıp eldeki işleri bitirir.
++STOPSIGNAL SIGTERM
++ENTRYPOINT ["/push"]
+diff --git a/worker/cmd/push/main.go b/worker/cmd/push/main.go
+new file mode 100644
+index 0000000..779d028
+--- /dev/null
++++ b/worker/cmd/push/main.go
+@@ -0,0 +1,193 @@
++// Command push, tarayıcı bildirimi servisidir (ADR-0032). Worker'dan ayrı bir süreç ve ECS servisidir;
++// yalnız jobify-q-push kuyruğunu tüketir, adayın Web Push aboneliklerine bildirim gönderir.
++//
++// Kuyruk ve dayanıklılık kuralları worker ile aynıdır (ADR-0012): long polling, goroutine havuzu,
++// başarıda DeleteMessage, geçici hatada bırakma (3. denemeden sonra DLQ), SIGTERM'de düzgün kapanış.
++package main
++
++import (
++	"context"
++	"errors"
++	"log/slog"
++	"net/http"
++	"os"
++	"os/signal"
++	"strconv"
++	"strings"
++	"syscall"
++	"time"
++
++	"github.com/aws/aws-sdk-go-v2/aws"
++	"github.com/aws/aws-sdk-go-v2/config"
++	"github.com/aws/aws-sdk-go-v2/credentials"
++	"github.com/aws/aws-sdk-go-v2/service/dynamodb"
++	"github.com/aws/aws-sdk-go-v2/service/sqs"
++	sqstypes "github.com/aws/aws-sdk-go-v2/service/sqs/types"
++
++	"jobify/worker/internal/push"
++	"jobify/worker/internal/queue"
++	"jobify/worker/internal/store"
++)
++
++// defaultRegion, projenin bölgesidir (ADR-0013).
++const defaultRegion = "eu-north-1"
++
++func main() {
++	// ADR-0010: JSON log.
++	logger := slog.New(slog.NewJSONHandler(os.Stdout, nil)).With("service", "jobify-push")
++	slog.SetDefault(logger)
++
++	if err := run(logger); err != nil {
++		logger.Error("push servisi hata ile durdu", "error", err.Error())
++		os.Exit(1)
++	}
++}
++
++func run(logger *slog.Logger) error {
++	queueName := envOr("PUSH_QUEUE", push.QueueName)
++	workers := envInt("WORKER_CONCURRENCY", 4)
++	maxReceive := envInt("WORKER_MAX_RECEIVE_COUNT", 3)                    // ADR-0004 redrive ile aynı olmalı
++	visibility := envDuration("WORKER_VISIBILITY_TIMEOUT", 60*time.Second) // kuyruğun VisibilityTimeout'uyla aynı
++	shutdownTimeout := envDuration("WORKER_SHUTDOWN_TIMEOUT", 25*time.Second)
++
++	receiveCtx, stopReceiving := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
++	defer stopReceiving()
++
++	awsCfg, err := loadAWSConfig(receiveCtx)
++	if err != nil {
++		return err
++	}
++	sqsClient := sqs.NewFromConfig(awsCfg)
++	dynamoClient := dynamodb.NewFromConfig(awsCfg)
++
++	sender, err := newSender(logger)
++	if err != nil {
++		return err
++	}
++	svc := &push.Service{
++		Store: &store.Push{
++			Client:             dynamoClient,
++			ApplicationsTable:  envOr("APPLICATIONS_TABLE", "jobify-applications"),
++			ListingsTable:      envOr("LISTINGS_TABLE", "jobify-listings"),
++			SubscriptionsTable: envOr("PUSH_SUBSCRIPTIONS_TABLE", "jobify-push-subscriptions"),
++		},
++		Sender: sender,
++		Logger: logger,
++	}
++
++	queueURL := queueName
++	if !strings.Contains(queueName, "://") {
++		if queueURL, err = resolveQueueURL(receiveCtx, logger, sqsClient, queueName); err != nil {
++			if receiveCtx.Err() != nil {
++				logger.Info("push servisi başlamadan durduruldu")
++				return nil
++			}
++			return err
++		}
++	}
++
++	consumer := &queue.Consumer{
++		Client:            sqsClient,
++		Sources:           []queue.Source{{QueueURL: queueURL, Handle: push.Handler(svc, logger, maxReceive)}},
++		Workers:           workers,
++		WaitTimeSeconds:   20,
++		MaxMessages:       10,
++		VisibilityTimeout: visibility,
++		Logger:            logger,
++	}
++	logger.Info("push servisi başladı", "queue", queueName, "workers", workers, "region", awsCfg.Region)
++
++	// workCtx, sinyalden shutdownTimeout kadar sonra iptal edilir; yarıda kalan işler silinmez.
++	workCtx, cancelWork := context.WithCancel(context.Background())
++	defer cancelWork()
++	go func() {
++		<-receiveCtx.Done()
++		logger.Info("kapanış sinyali alındı", "shutdownTimeout", shutdownTimeout.String())
++		select {
++		case <-time.After(shutdownTimeout):
++			logger.Warn("kapanış süresi doldu, yarıda kalan işler iptal ediliyor")
++			cancelWork()
++		case <-workCtx.Done():
++		}
++	}()
++
++	consumer.Run(receiveCtx, workCtx)
++	logger.Info("push servisi durdu")
++	return nil
++}
++
++// newSender: VAPID anahtarları verilmişse gerçek Web Push, yoksa (lokal) yalnız log.
++// Anahtar varken hatalı biçim açılışta hata verir; sessizce bildirim kaybolmaz.
++func newSender(logger *slog.Logger) (push.Sender, error) {
++	priv := os.Getenv("VAPID_PRIVATE_KEY")
++	if priv == "" {
++		logger.Warn("VAPID_PRIVATE_KEY boş: bildirimler gönderilmez, yalnız loglanır (lokal mod)")
++		return &push.LogSender{Logger: logger}, nil
++	}
++	v, err := push.NewVAPID(os.Getenv("VAPID_PUBLIC_KEY"), priv, os.Getenv("VAPID_SUBJECT"))
++	if err != nil {
++		return nil, err
++	}
++	logger.Info("bildirim göndericisi", "channel", "web-push")
++	return &push.Pusher{
++		HTTP:  &http.Client{Timeout: 10 * time.Second},
++		VAPID: v,
++		TTL:   24 * time.Hour,
++		Now:   time.Now,
++	}, nil
++}
++
++// loadAWSConfig, worker ile aynı kuralları izler: bölge varsayılanı, lokalde sahte kimlik bilgisi.
++func loadAWSConfig(ctx context.Context) (aws.Config, error) {
++	var opts []func(*config.LoadOptions) error
++	if os.Getenv("AWS_REGION") == "" && os.Getenv("AWS_DEFAULT_REGION") == "" {
++		opts = append(opts, config.WithRegion(defaultRegion))
++	}
++	local := os.Getenv("AWS_ENDPOINT_URL_SQS") != "" || os.Getenv("AWS_ENDPOINT_URL_DYNAMODB") != ""
++	if local && os.Getenv("AWS_ACCESS_KEY_ID") == "" {
++		opts = append(opts, config.WithCredentialsProvider(credentials.NewStaticCredentialsProvider("local", "local", "")))
++	}
++	return config.LoadDefaultConfig(ctx, opts...)
++}
++
++// resolveQueueURL, kuyruk henüz yoksa (lokal: API açar) bekleyip yeniden dener.
++func resolveQueueURL(ctx context.Context, logger *slog.Logger, client *sqs.Client, name string) (string, error) {
++	for {
++		out, err := client.GetQueueUrl(ctx, &sqs.GetQueueUrlInput{QueueName: aws.String(name)})
++		if err == nil {
++			return aws.ToString(out.QueueUrl), nil
++		}
++		var notFound *sqstypes.QueueDoesNotExist
++		if !errors.As(err, &notFound) && ctx.Err() == nil {
++			logger.Warn("kuyruk URL'si alınamadı, tekrar denenecek", "queue", name, "error", err.Error())
++		} else if ctx.Err() == nil {
++			logger.Info("kuyruk henüz yok, bekleniyor", "queue", name)
++		}
++		select {
++		case <-ctx.Done():
++			return "", ctx.Err()
++		case <-time.After(2 * time.Second):
++		}
++	}
++}
++
++func envOr(key, fallback string) string {
++	if v, ok := os.LookupEnv(key); ok && v != "" {
++		return v
++	}
++	return fallback
++}
++
++func envInt(key string, fallback int) int {
++	if n, err := strconv.Atoi(os.Getenv(key)); err == nil && n > 0 {
++		return n
++	}
++	return fallback
++}
++
++func envDuration(key string, fallback time.Duration) time.Duration {
++	if d, err := time.ParseDuration(os.Getenv(key)); err == nil && d > 0 {
++		return d
++	}
++	return fallback
++}
+diff --git a/worker/internal/push/handler.go b/worker/internal/push/handler.go
+new file mode 100644
+index 0000000..46d027a
+--- /dev/null
++++ b/worker/internal/push/handler.go
+@@ -0,0 +1,66 @@
++package push
++
++import (
++	"context"
++	"encoding/json"
++	"log/slog"
++	"strings"
++
++	"jobify/worker/internal/events"
++	"jobify/worker/internal/queue"
++)
++
++// QueueName, bildirim kuyruğunun taban adıdır (ADR-0032; SNS filtresi type=ApplicationSubmitted).
++const QueueName = "jobify-q-push"
++
++// Handler, jobify-q-push mesajını işler (ADR-0004 / ADR-0022 kuralları): başarı ve kalıcı biçim
++// hatalarında mesaj silinir; geçici hatada bırakılır (3. denemeden sonra DLQ).
++func Handler(svc *Service, logger *slog.Logger, maxReceiveCount int) queue.Handler {
++	return func(ctx context.Context, body string, receiveCount int) bool {
++		log := logger.With("queue", QueueName, "receiveCount", receiveCount)
++
++		var msg events.Message
++		if err := json.Unmarshal([]byte(body), &msg); err != nil {
++			log.Error("mesaj çözülemedi, DLQ'ya gitmek üzere bırakılıyor", "error", err.Error())
++			return false
++		}
++		log = log.With("messageId", msg.MessageID, "type", msg.Type, "correlationId", msg.CorrelationID)
++
++		version, known := events.SupportedVersions[msg.Type]
++		if !known {
++			log.Warn("bilinmeyen olay tipi, mesaj siliniyor")
++			return true
++		}
++		if msg.Version != version {
++			log.Error("desteklenmeyen olay sürümü, DLQ'ya gitmek üzere bırakılıyor", "version", msg.Version)
++			return false
++		}
++		if msg.Type != events.TypeApplicationSubmitted {
++			log.Warn("olay tipi bu kuyrukta işlenmiyor, mesaj siliniyor")
++			return true
++		}
++
++		var payload events.ApplicationSubmittedPayload
++		if err := json.Unmarshal(msg.Payload, &payload); err != nil || payload.ListingID == "" || payload.Email == "" {
++			log.Error("payload geçersiz (listingId/email), DLQ'ya gitmek üzere bırakılıyor")
++			return false
++		}
++		log = log.With("listingId", payload.ListingID)
++
++		res, err := svc.ApplicationSubmitted(ctx, payload.ListingID, strings.ToLower(strings.TrimSpace(payload.Email)))
++		switch {
++		case err == nil && res.Skipped != "":
++			log.Info("bildirim gönderilmedi", "reason", res.Skipped)
++			return true
++		case err == nil:
++			log.Info("bildirim işlendi", "sent", res.Sent, "gone", res.Gone)
++			return true
++		case receiveCount >= maxReceiveCount:
++			log.Error("bildirim gönderilemedi, son deneme; DLQ'ya gidecek", "error", err.Error())
++			return false
++		default:
++			log.Warn("bildirim gönderilemedi, tekrar denenecek", "error", err.Error())
++			return false
++		}
++	}
++}
+diff --git a/worker/internal/push/handler_test.go b/worker/internal/push/handler_test.go
+new file mode 100644
+index 0000000..cd91b4f
+--- /dev/null
++++ b/worker/internal/push/handler_test.go
+@@ -0,0 +1,71 @@
++package push
++
++import (
++	"context"
++	"encoding/json"
++	"testing"
++
++	"io"
++	"log/slog"
++
++	"jobify/worker/internal/events"
++)
++
++func envelope(t *testing.T, typ string, version int, payload any) string {
++	t.Helper()
++	raw, err := json.Marshal(payload)
++	if err != nil {
++		t.Fatal(err)
++	}
++	body, err := json.Marshal(events.Message{MessageID: "m1", Type: typ, Version: version, CorrelationID: "c1", Payload: raw})
++	if err != nil {
++		t.Fatal(err)
++	}
++	return string(body)
++}
++
++func TestHandlerDecisions(t *testing.T) {
++	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
++	store := &fakeStore{applicant: "aday-1", title: "İlan", subs: []Subscription{{EndpointID: "ok"}}}
++	svc := &Service{Store: store, Sender: &fakeSender{results: map[string]error{}}}
++	handle := Handler(svc, logger, 3)
++	appSubmitted := map[string]string{"listingId": "ilan-1", "email": "Aday@Example.com"}
++
++	cases := []struct {
++		name         string
++		body         string
++		receiveCount int
++		wantDelete   bool
++	}{
++		{"bozuk JSON bırakılır", "{", 1, false},
++		{"bilinmeyen tür silinir", envelope(t, "Bilinmeyen", 1, struct{}{}), 1, true},
++		{"desteklenmeyen sürüm bırakılır", envelope(t, "ApplicationSubmitted", 9, appSubmitted), 1, false},
++		{"bu kuyrukta olmayan tür silinir", envelope(t, "ListingCreated", 1, struct{}{}), 1, true},
++		{"geçersiz payload bırakılır", envelope(t, "ApplicationSubmitted", 1, map[string]string{}), 1, false},
++		{"başarılı gönderim silinir", envelope(t, "ApplicationSubmitted", 1, appSubmitted), 1, true},
++	}
++	for _, c := range cases {
++		t.Run(c.name, func(t *testing.T) {
++			if got := handle(context.Background(), c.body, c.receiveCount); got != c.wantDelete {
++				t.Errorf("silinsin mi = %v, beklenen %v", got, c.wantDelete)
++			}
++		})
++	}
++}
++
++func TestHandlerRetriesThenLetsDLQ(t *testing.T) {
++	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
++	svc := &Service{
++		Store:  &fakeStore{applicant: "aday-1", subs: []Subscription{{EndpointID: "x"}}},
++		Sender: &fakeSender{results: map[string]error{"x": errTransient}},
++	}
++	handle := Handler(svc, logger, 3)
++	body := envelope(t, "ApplicationSubmitted", 1, map[string]string{"listingId": "i", "email": "a@b.co"})
++
++	if handle(context.Background(), body, 1) {
++		t.Error("ilk denemede silinmemeli (yeniden teslim)")
++	}
++	if handle(context.Background(), body, 3) {
++		t.Error("son denemede de bırakılmalı; SQS DLQ'ya taşır")
++	}
++}
+diff --git a/worker/internal/push/service.go b/worker/internal/push/service.go
+new file mode 100644
+index 0000000..ca76b75
+--- /dev/null
++++ b/worker/internal/push/service.go
+@@ -0,0 +1,117 @@
++package push
++
++import (
++	"context"
++	"encoding/json"
++	"errors"
++	"fmt"
++	"log/slog"
++	"net/url"
++	"strings"
++)
++
++// Store, bildirim akışının okuduğu ve ssildiği kayıtlardır (store.Push uygular).
++type Store interface {
++	// ApplicantUserID, başvurudaki applicantUserId'yi döner; başvuru ya da aday yoksa "".
++	ApplicantUserID(ctx context.Context, listingID, email string) (string, error)
++	// ListingTitle, ilan başlığını döner; ilan yoksa "".
++	ListingTitle(ctx context.Context, listingID string) (string, error)
++	// Subscriptions, kullanıcının tüm tarayıcı aboneliklerini döner.
++	Subscriptions(ctx context.Context, userID string) ([]Subscription, error)
++	// RemoveSubscription, yalnız bu kullanıcının aboneliğini siler.
++	RemoveSubscription(ctx context.Context, userID, endpointID string) error
++}
++
++// Sender, tek bir aboneliğe bildirim gönderir (Pusher ya da LogSender).
++type Sender interface {
++	Send(ctx context.Context, sub Subscription, payload []byte) error
++}
++
++// Notification, tarayıcının gösterdiği içeriktir; service worker bunu okur (public/sw.js).
++// Kişisel veri taşımaz: e-posta yok, yalnız ilan başlığı ve bağlantı.
++type Notification struct {
++	Title string `json:"title"`
++	Body  string `json:"body"`
++	URL   string `json:"url"`
++	// Tag, aynı başvurunun bildirimlerini tarayıcıda tek kutuya indirir (yeniden teslimde çift görünmez).
++	Tag string `json:"tag"`
++}
++
++// Service, ApplicationSubmitted olayını adaya tarayıcı bildirimine çevirir (ADR-0032).
++type Service struct {
++	Store  Store
++	Sender Sender
++	Logger *slog.Logger
++}
++
++// Result, bir olayın sonucudur. Skipped doluysa hiçbir bildirim denenmedi.
++type Result struct {
++	Skipped string
++	Sent    int
++	Gone    int
++}
++
++// ApplicationSubmitted, adayın tüm aboneliklerine "başvurunuz alındı" bildirimi gönderir.
++// Süresi dolmuş abonelikler (ErrGone) silinir. Geçici bir hata varsa ilk hata döner; mesaj yeniden
++// teslim edilir ve bildirim, başarılı olanlara da tekrar gider (en az bir kez; Tag yinelemeyi gizler).
++func (s *Service) ApplicationSubmitted(ctx context.Context, listingID, email string) (Result, error) {
++	userID, err := s.Store.ApplicantUserID(ctx, listingID, email)
++	if err != nil {
++		return Result{}, err
++	}
++	if userID == "" {
++		return Result{Skipped: "başvuruda aday hesabı yok"}, nil
++	}
++	subs, err := s.Store.Subscriptions(ctx, userID)
++	if err != nil {
++		return Result{}, err
++	}
++	if len(subs) == 0 {
++		return Result{Skipped: "aday için tarayıcı aboneliği yok"}, nil
++	}
++	title, err := s.Store.ListingTitle(ctx, listingID)
++	if err != nil {
++		return Result{}, err
++	}
++
++	payload, err := json.Marshal(notificationFor(listingID, title))
++	if err != nil {
++		return Result{}, err
++	}
++
++	var (
++		res      Result
++		firstErr error
++	)
++	for _, sub := range subs {
++		err := s.Sender.Send(ctx, sub, payload)
++		switch {
++		case err == nil:
++			res.Sent++
++		case errors.Is(err, ErrGone):
++			res.Gone++
++			if rmErr := s.Store.RemoveSubscription(ctx, userID, sub.EndpointID); rmErr != nil && firstErr == nil {
++				firstErr = fmt.Errorf("abonelik silinemedi: %w", rmErr)
++			}
++		default:
++			if firstErr == nil {
++				firstErr = err
++			}
++		}
++	}
++	return res, firstErr
++}
++
++// notificationFor, Türkçe metni kurar. Başlık boşsa ilan adı olmadan yazılır.
++func notificationFor(listingID, title string) Notification {
++	body := "İlanına başvurunuz alındı."
++	if t := strings.TrimSpace(title); t != "" {
++		body = t + " ilanına başvurunuz alındı."
++	}
++	return Notification{
++		Title: "Başvurunuz alındı",
++		Body:  body,
++		URL:   "/listings/" + url.PathEscape(listingID),
++		Tag:   "application-" + listingID,
++	}
++}
+diff --git a/worker/internal/push/service_test.go b/worker/internal/push/service_test.go
+new file mode 100644
+index 0000000..b76fc8b
+--- /dev/null
++++ b/worker/internal/push/service_test.go
+@@ -0,0 +1,106 @@
++package push
++
++import (
++	"context"
++	"encoding/json"
++	"errors"
++	"strings"
++	"testing"
++)
++
++type fakeStore struct {
++	applicant string
++	title     string
++	subs      []Subscription
++	removed   []string
++}
++
++func (f *fakeStore) ApplicantUserID(context.Context, string, string) (string, error) {
++	return f.applicant, nil
++}
++func (f *fakeStore) ListingTitle(context.Context, string) (string, error) { return f.title, nil }
++func (f *fakeStore) Subscriptions(context.Context, string) ([]Subscription, error) {
++	return f.subs, nil
++}
++func (f *fakeStore) RemoveSubscription(_ context.Context, userID, endpointID string) error {
++	f.removed = append(f.removed, userID+"/"+endpointID)
++	return nil
++}
++
++// fakeSender, endpoint'e göre sonuç verir ve gönderilen yükleri kaydeder.
++type fakeSender struct {
++	results  map[string]error
++	payloads [][]byte
++}
++
++func (f *fakeSender) Send(_ context.Context, sub Subscription, payload []byte) error {
++	f.payloads = append(f.payloads, payload)
++	return f.results[sub.EndpointID]
++}
++
++func TestApplicationSubmittedSendsAndPrunesGone(t *testing.T) {
++	store := &fakeStore{applicant: "aday-1", title: "Go geliştirici", subs: []Subscription{
++		{EndpointID: "ok"}, {EndpointID: "gone"}, {EndpointID: "flaky"},
++	}}
++	sender := &fakeSender{results: map[string]error{
++		"gone":  ErrGone,
++		"flaky": errors.New("push servisi 503 döndü"),
++	}}
++	svc := &Service{Store: store, Sender: sender}
++
++	res, err := svc.ApplicationSubmitted(context.Background(), "ilan-1", "aday@example.com")
++
++	if err == nil {
++		t.Fatal("geçici hata döndürülmedi; mesaj yeniden teslim edilmeyecek")
++	}
++	if res.Sent != 1 || res.Gone != 1 {
++		t.Errorf("sonuç = %+v", res)
++	}
++	if len(store.removed) != 1 || store.removed[0] != "aday-1/gone" {
++		t.Errorf("silinen abonelikler = %v (yalnız ErrGone olan silinmeli)", store.removed)
++	}
++	if len(sender.payloads) != 3 {
++		t.Fatalf("her aboneliğe gönderim denenmeli, %d kez denendi", len(sender.payloads))
++	}
++}
++
++func TestNotificationPayloadHasNoPersonalData(t *testing.T) {
++	store := &fakeStore{applicant: "aday-1", title: "Go geliştirici", subs: []Subscription{{EndpointID: "ok"}}}
++	sender := &fakeSender{results: map[string]error{}}
++
++	if _, err := (&Service{Store: store, Sender: sender}).ApplicationSubmitted(context.Background(), "ilan-1", "aday@example.com"); err != nil {
++		t.Fatal(err)
++	}
++
++	var n Notification
++	if err := json.Unmarshal(sender.payloads[0], &n); err != nil {
++		t.Fatal(err)
++	}
++	if n.URL != "/listings/ilan-1" || n.Tag != "application-ilan-1" {
++		t.Errorf("url/tag = %q / %q", n.URL, n.Tag)
++	}
++	if !strings.Contains(n.Body, "Go geliştirici") {
++		t.Errorf("gövde ilan adını içermeli: %q", n.Body)
++	}
++	if strings.Contains(string(sender.payloads[0]), "aday@example.com") {
++		t.Error("bildirim e-posta içeriyor")
++	}
++}
++
++func TestApplicationSubmittedSkipsWithoutAccountOrSubscription(t *testing.T) {
++	sender := &fakeSender{results: map[string]error{}}
++
++	res, err := (&Service{Store: &fakeStore{applicant: ""}, Sender: sender}).ApplicationSubmitted(context.Background(), "i", "a@b.co")
++	if err != nil || res.Skipped == "" {
++		t.Errorf("hesapsız başvuru atlanmalı: %+v %v", res, err)
++	}
++	res, err = (&Service{Store: &fakeStore{applicant: "aday-1"}, Sender: sender}).ApplicationSubmitted(context.Background(), "i", "a@b.co")
++	if err != nil || res.Skipped == "" {
++		t.Errorf("aboneliksiz aday atlanmalı: %+v %v", res, err)
++	}
++	if len(sender.payloads) != 0 {
++		t.Error("atlanan durumda gönderim yapılmamalı")
++	}
++}
++
++var errTransient = errors.New("geçici")
+diff --git a/worker/internal/push/webpush.go b/worker/internal/push/webpush.go
+new file mode 100644
+index 0000000..26971b5
+--- /dev/null
++++ b/worker/internal/push/webpush.go
+@@ -0,0 +1,263 @@
++// Package push, tarayıcı bildirimlerini Web Push ile gönderir (ADR-0032): içerik şifreleme aes128gcm
++// (RFC 8188, anahtar türetme RFC 8291), kimlik VAPID (RFC 8292, ES256). Yalnız standart kütüphane.
++package push
++
++import (
++	"bytes"
++	"context"
++	"crypto/aes"
++	"crypto/cipher"
++	"crypto/ecdh"
++	"crypto/ecdsa"
++	"crypto/elliptic"
++	"crypto/hmac"
++	"crypto/rand"
++	"crypto/sha256"
++	"encoding/base64"
++	"encoding/binary"
++	"encoding/json"
++	"errors"
++	"fmt"
++	"io"
++	"log/slog"
++	"math/big"
++	"net/http"
++	"net/url"
++	"strconv"
++	"strings"
++	"time"
++)
++
++// recordSize, tek kayıtlık gövdenin rs alanıdır (RFC 8188 önerilen üst değer; tek kayıt yeter).
++const recordSize = 4096
++
++// vapidLifetime, VAPID JWT'sinin geçerlilik süresidir (RFC 8292: en fazla 24 saat).
++const vapidLifetime = 12 * time.Hour
++
++var b64 = base64.RawURLEncoding
++
++// ErrGone, push servisi aboneliğin artık geçersiz olduğunu söylediğinde (404/410) döner;
++// abonelik silinir.
++var ErrGone = errors.New("push aboneliği artık geçerli değil")
++
++// Subscription, API'nin jobify-push-subscriptions tablosuna yazdığı kayıttır.
++// EndpointID tablo anahtarıdır (endpoint'in SHA-256 özeti, hex).
++type Subscription struct {
++	EndpointID string
++	Endpoint   string
++	P256dh     string // base64url, 65 bayt
++	Auth       string // base64url, 16 bayt
++}
++
++// Encrypt, plaintext'i tarayıcının genel anahtarı p256dh (65 bayt) ve auth sırrı (16 bayt) ile
++// aes128gcm gövdesine şifreler. rnd, geçici anahtar ve salt içindir (testte sabitlenebilir).
++func Encrypt(rnd io.Reader, plaintext, p256dh, auth []byte) ([]byte, error) {
++	if len(auth) != 16 {
++		return nil, errors.New("auth sırrı 16 bayt olmalı")
++	}
++	uaPub, err := ecdh.P256().NewPublicKey(p256dh)
++	if err != nil {
++		return nil, fmt.Errorf("p256dh geçersiz: %w", err)
++	}
++	if len(plaintext)+1+16 > recordSize {
++		return nil, errors.New("bildirim çok büyük")
++	}
++	asPriv, err := ecdh.P256().GenerateKey(rnd)
++	if err != nil {
++		return nil, fmt.Errorf("geçici anahtar üretilemedi: %w", err)
++	}
++	asPub := asPriv.PublicKey().Bytes()
++	secret, err := asPriv.ECDH(uaPub)
++	if err != nil {
++		return nil, fmt.Errorf("ECDH: %w", err)
++	}
++
++	// RFC 8291 §3.4: IKM, auth sırrı ve ECDH sırrından; bilgi alıcı ve gönderen anahtarlarını bağlar.
++	keyInfo := append(append([]byte("WebPush: info\x00"), p256dh...), asPub...)
++	ikm := hkdf(auth, secret, keyInfo, 32)
++
++	// RFC 8188 §2.2–2.3: CEK ve nonce, rastgele salt ile.
++	salt := make([]byte, 16)
++	if _, err := io.ReadFull(rnd, salt); err != nil {
++		return nil, fmt.Errorf("salt üretilemedi: %w", err)
++	}
++	cek := hkdf(salt, ikm, []byte("Content-Encoding: aes128gcm\x00"), 16)
++	nonce := hkdf(salt, ikm, []byte("Content-Encoding: nonce\x00"), 12)
++
++	block, err := aes.NewCipher(cek)
++	if err != nil {
++		return nil, err
++	}
++	gcm, err := cipher.NewGCM(block)
++	if err != nil {
++		return nil, err
++	}
++	// Son kaydın sınırlayıcısı 0x02 (RFC 8188 §2); dolgu yok.
++	record := append(append([]byte{}, plaintext...), 0x02)
++	ciphertext := gcm.Seal(nil, nonce, record, nil)
++
++	// Başlık: salt(16) || rs(4, BE) || idlen(1) || keyid (gönderenin genel anahtarı).
++	var out bytes.Buffer
++	out.Write(salt)
++	_ = binary.Write(&out, binary.BigEndian, uint32(recordSize))
++	out.WriteByte(byte(len(asPub)))
++	out.Write(asPub)
++	out.Write(ciphertext)
++	return out.Bytes(), nil
++}
++
++// hkdf, HKDF-SHA256 (RFC 5869) çıktısının ilk length baytıdır; length ≤ 32.
++func hkdf(salt, ikm, info []byte, length int) []byte {
++	prkMac := hmac.New(sha256.New, salt)
++	prkMac.Write(ikm)
++	prk := prkMac.Sum(nil)
++
++	expand := hmac.New(sha256.New, prk)
++	expand.Write(info)
++	expand.Write([]byte{0x01})
++	return expand.Sum(nil)[:length]
++}
++
++// VAPID, uygulama sunucusu kimliğidir (RFC 8292). Anahtarlar base64url'dür; genel anahtar 65 bayt
++// (uncompressed P-256), özel anahtar 32 bayt. Tarayıcı aboneliği bu genel anahtara bağlar.
++type VAPID struct {
++	PublicKey  []byte
++	PrivateKey []byte
++	// Subject, RFC 8292 "sub" iddiasıdır: mailto: ya da https: adresi.
++	Subject string
++}
++
++// NewVAPID, ortam değişkenlerinden okunan metinleri doğrular.
++func NewVAPID(publicB64, privateB64, subject string) (VAPID, error) {
++	pub, err := b64.DecodeString(publicB64)
++	if err != nil || len(pub) != 65 || pub[0] != 0x04 {
++		return VAPID{}, errors.New("VAPID_PUBLIC_KEY geçersiz (65 bayt, uncompressed P-256)")
++	}
++	priv, err := b64.DecodeString(privateB64)
++	if err != nil || len(priv) != 32 {
++		return VAPID{}, errors.New("VAPID_PRIVATE_KEY geçersiz (32 bayt)")
++	}
++	if _, err := ecdh.P256().NewPrivateKey(priv); err != nil {
++		return VAPID{}, fmt.Errorf("VAPID_PRIVATE_KEY P-256 anahtarı değil: %w", err)
++	}
++	if !strings.HasPrefix(subject, "mailto:") && !strings.HasPrefix(subject, "https://") {
++		return VAPID{}, errors.New("VAPID_SUBJECT mailto: ya da https: ile başlamalı")
++	}
++	return VAPID{PublicKey: pub, PrivateKey: priv, Subject: subject}, nil
++}
++
++// Header, endpoint için Authorization başlığını üretir: "vapid t=<JWT>, k=<genel anahtar>".
++func (v VAPID) Header(endpoint string, now time.Time) (string, error) {
++	u, err := url.Parse(endpoint)
++	if err != nil || u.Scheme == "" || u.Host == "" {
++		return "", errors.New("push endpoint'i geçersiz")
++	}
++	headerJSON, _ := json.Marshal(map[string]string{"typ": "JWT", "alg": "ES256"})
++	claimsJSON, _ := json.Marshal(map[string]any{
++		"aud": u.Scheme + "://" + u.Host,
++		"exp": now.Add(vapidLifetime).Unix(),
++		"sub": v.Subject,
++	})
++	signingInput := b64.EncodeToString(headerJSON) + "." + b64.EncodeToString(claimsJSON)
++
++	priv, err := ecdh.P256().NewPrivateKey(v.PrivateKey)
++	if err != nil {
++		return "", err
++	}
++	pubBytes := priv.PublicKey().Bytes() // 0x04 || X || Y
++	key := &ecdsa.PrivateKey{
++		PublicKey: ecdsa.PublicKey{
++			Curve: elliptic.P256(),
++			X:     new(big.Int).SetBytes(pubBytes[1:33]),
++			Y:     new(big.Int).SetBytes(pubBytes[33:65]),
++		},
++		D: new(big.Int).SetBytes(v.PrivateKey),
++	}
++	digest := sha256.Sum256([]byte(signingInput))
++	r, s, err := ecdsa.Sign(rand.Reader, key, digest[:])
++	if err != nil {
++		return "", fmt.Errorf("VAPID imzası: %w", err)
++	}
++	// JWS ES256: imza r || s, her biri 32 bayt (ASN.1 değil).
++	sig := make([]byte, 64)
++	r.FillBytes(sig[:32])
++	s.FillBytes(sig[32:])
++
++	return "vapid t=" + signingInput + "." + b64.EncodeToString(sig) + ", k=" + b64.EncodeToString(v.PublicKey), nil
++}
++
++// Pusher, gerçek Web Push göndericisidir. Gövde ve başlıklar RFC 8030 / 8291 / 8292'ye göre kurulur.
++type Pusher struct {
++	HTTP  *http.Client
++	VAPID VAPID
++	// TTL, push servisinin bildirimi tutma süresidir (saniye).
++	TTL time.Duration
++	Now func() time.Time
++}
++
++// Send, bildirimi aboneliğe gönderir. 404/410 → ErrGone; diğer başarısızlıklar geçici kabul edilir
++// (işleyici mesajı bırakır, SQS yeniden teslim eder). Hata metni endpoint içermez.
++func (p *Pusher) Send(ctx context.Context, sub Subscription, payload []byte) error {
++	p256dh, err := b64.DecodeString(sub.P256dh)
++	if err != nil {
++		return fmt.Errorf("p256dh çözülemedi: %w", err)
++	}
++	auth, err := b64.DecodeString(sub.Auth)
++	if err != nil {
++		return fmt.Errorf("auth çözülemedi: %w", err)
++	}
++	body, err := Encrypt(rand.Reader, payload, p256dh, auth)
++	if err != nil {
++		return err
++	}
++	now := time.Now()
++	if p.Now != nil {
++		now = p.Now()
++	}
++	authz, err := p.VAPID.Header(sub.Endpoint, now)
++	if err != nil {
++		return err
++	}
++
++	req, err := http.NewRequestWithContext(ctx, http.MethodPost, sub.Endpoint, bytes.NewReader(body))
++	if err != nil {
++		return errors.New("push isteği kurulamadı")
++	}
++	req.Header.Set("Content-Encoding", "aes128gcm")
++	req.Header.Set("Content-Type", "application/octet-stream")
++	req.Header.Set("Authorization", authz)
++	req.Header.Set("TTL", strconv.Itoa(int(p.TTL/time.Second)))
++	req.Header.Set("Urgency", "normal")
++
++	client := p.HTTP
++	if client == nil {
++		client = http.DefaultClient
++	}
++	resp, err := client.Do(req)
++	if err != nil {
++		return errors.New("push servisine ulaşılamadı")
++	}
++	defer resp.Body.Close()
++	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
++
++	switch {
++	case resp.StatusCode >= 200 && resp.StatusCode < 300:
++		return nil
++	case resp.StatusCode == http.StatusNotFound || resp.StatusCode == http.StatusGone:
++		return ErrGone
++	default:
++		return fmt.Errorf("push servisi %d döndü", resp.StatusCode)
++	}
++}
++
++// LogSender, lokal geliştirme içindir (VAPID anahtarı yok): göndermez, yapılandırılmış log yazar.
++type LogSender struct {
++	Logger *slog.Logger
++}
++
++func (s *LogSender) Send(_ context.Context, sub Subscription, payload []byte) error {
++	if s.Logger != nil {
++		s.Logger.Info("bildirim (LogSender, gönderilmedi)", "channel", "log", "subscription", sub.EndpointID, "bytes", len(payload))
++	}
++	return nil
++}
+diff --git a/worker/internal/push/webpush_test.go b/worker/internal/push/webpush_test.go
+new file mode 100644
+index 0000000..5e3fc05
+--- /dev/null
++++ b/worker/internal/push/webpush_test.go
+@@ -0,0 +1,255 @@
++package push
++
++import (
++	"bytes"
++	"context"
++	"crypto/aes"
++	"crypto/cipher"
++	"crypto/ecdh"
++	"crypto/ecdsa"
++	"crypto/elliptic"
++	"crypto/rand"
++	"crypto/sha256"
++	"encoding/binary"
++	"encoding/json"
++	"errors"
++	"fmt"
++	"math/big"
++	"net/http"
++	"net/http/httptest"
++	"strings"
++	"testing"
++	"time"
++)
++
++// receiver, tarayıcının rolünü üstlenir: P-256 anahtarı ve 16 baytlık auth sırrı.
++type receiver struct {
++	priv *ecdh.PrivateKey
++	pub  []byte
++	auth []byte
++}
++
++func newReceiver(t *testing.T) receiver {
++	t.Helper()
++	priv, err := ecdh.P256().GenerateKey(rand.Reader)
++	if err != nil {
++		t.Fatal(err)
++	}
++	auth := make([]byte, 16)
++	if _, err := rand.Read(auth); err != nil {
++		t.Fatal(err)
++	}
++	return receiver{priv: priv, pub: priv.PublicKey().Bytes(), auth: auth}
++}
++
++// decrypt, RFC 8291 §3 ve RFC 8188 §2'yi alıcı tarafından bağımsız olarak uygular.
++func decrypt(t *testing.T, r receiver, body []byte) []byte {
++	t.Helper()
++	out, err := decryptErr(r, body)
++	if err != nil {
++		t.Fatal(err)
++	}
++	return out
++}
++
++func decryptErr(r receiver, body []byte) ([]byte, error) {
++	if len(body) < 21 {
++		return nil, errors.New("gövde çok kısa")
++	}
++	salt := body[:16]
++	if rs := binary.BigEndian.Uint32(body[16:20]); rs != recordSize {
++		return nil, fmt.Errorf("rs = %d", rs)
++	}
++	idlen := int(body[20])
++	asPub := body[21 : 21+idlen]
++	ciphertext := body[21+idlen:]
++
++	peer, err := ecdh.P256().NewPublicKey(asPub)
++	if err != nil {
++		return nil, fmt.Errorf("gönderen anahtarı geçersiz: %w", err)
++	}
++	secret, err := r.priv.ECDH(peer)
++	if err != nil {
++		return nil, err
++	}
++	keyInfo := append(append([]byte("WebPush: info\x00"), r.pub...), asPub...)
++	ikm := hkdf(r.auth, secret, keyInfo, 32)
++	cek := hkdf(salt, ikm, []byte("Content-Encoding: aes128gcm\x00"), 16)
++	nonce := hkdf(salt, ikm, []byte("Content-Encoding: nonce\x00"), 12)
++
++	block, _ := aes.NewCipher(cek)
++	gcm, _ := cipher.NewGCM(block)
++	record, err := gcm.Open(nil, nonce, ciphertext, nil)
++	if err != nil {
++		return nil, fmt.Errorf("şifre çözülemedi: %w", err)
++	}
++	if record[len(record)-1] != 0x02 {
++		return nil, fmt.Errorf("son kayıt sınırlayıcısı 0x02 değil: %x", record[len(record)-1])
++	}
++	return record[:len(record)-1], nil
++}
++
++func TestEncryptDecryptsForReceiver(t *testing.T) {
++	r := newReceiver(t)
++	msg := []byte(`{"title":"Başvurunuz alındı"}`)
++
++	body, err := Encrypt(rand.Reader, msg, r.pub, r.auth)
++	if err != nil {
++		t.Fatal(err)
++	}
++	if got := decrypt(t, r, body); !bytes.Equal(got, msg) {
++		t.Fatalf("çözülen = %q, beklenen %q", got, msg)
++	}
++}
++
++func TestEncryptRejectsWrongAuthSecret(t *testing.T) {
++	r := newReceiver(t)
++	body, err := Encrypt(rand.Reader, []byte("merhaba"), r.pub, r.auth)
++	if err != nil {
++		t.Fatal(err)
++	}
++	// Auth sırrı farklıysa çözme başarısız olmalı (sessiz bozuk bildirim olmasın).
++	wrong := r
++	wrong.auth = newReceiver(t).auth
++	if _, err := decryptErr(wrong, body); err == nil {
++		t.Fatal("yanlış auth sırrıyla çözme başarılı oldu")
++	}
++}
++
++func TestEncryptRejectsBadInput(t *testing.T) {
++	r := newReceiver(t)
++	if _, err := Encrypt(rand.Reader, []byte("x"), r.pub, []byte("kisa")); err == nil {
++		t.Error("kısa auth sırrı kabul edildi")
++	}
++	if _, err := Encrypt(rand.Reader, []byte("x"), []byte("bozuk"), r.auth); err == nil {
++		t.Error("bozuk p256dh kabul edildi")
++	}
++	if _, err := Encrypt(rand.Reader, bytes.Repeat([]byte("a"), recordSize), r.pub, r.auth); err == nil {
++		t.Error("tek kayda sığmayan bildirim kabul edildi")
++	}
++}
++
++func testVAPID(t *testing.T) VAPID {
++	t.Helper()
++	priv, err := ecdh.P256().GenerateKey(rand.Reader)
++	if err != nil {
++		t.Fatal(err)
++	}
++	v, err := NewVAPID(b64.EncodeToString(priv.PublicKey().Bytes()), b64.EncodeToString(priv.Bytes()), "mailto:ops@example.com")
++	if err != nil {
++		t.Fatal(err)
++	}
++	return v
++}
++
++func TestVAPIDHeaderVerifies(t *testing.T) {
++	v := testVAPID(t)
++	now := time.Unix(1_800_000_000, 0)
++
++	header, err := v.Header("https://push.example.com/send/abc", now)
++	if err != nil {
++		t.Fatal(err)
++	}
++	rest, ok := strings.CutPrefix(header, "vapid t=")
++	if !ok {
++		t.Fatalf("başlık biçimi: %q", header)
++	}
++	jwt, kPart, ok := strings.Cut(rest, ", k=")
++	if !ok || kPart != b64.EncodeToString(v.PublicKey) {
++		t.Fatalf("k parametresi yanlış: %q", header)
++	}
++	parts := strings.Split(jwt, ".")
++	if len(parts) != 3 {
++		t.Fatalf("JWT üç parça olmalı: %q", jwt)
++	}
++
++	claimsJSON, err := b64.DecodeString(parts[1])
++	if err != nil {
++		t.Fatal(err)
++	}
++	var claims map[string]any
++	if err := json.Unmarshal(claimsJSON, &claims); err != nil {
++		t.Fatal(err)
++	}
++	if claims["aud"] != "https://push.example.com" {
++		t.Errorf("aud = %v", claims["aud"])
++	}
++	if claims["sub"] != "mailto:ops@example.com" {
++		t.Errorf("sub = %v", claims["sub"])
++	}
++	if exp := int64(claims["exp"].(float64)); exp != now.Add(vapidLifetime).Unix() {
++		t.Errorf("exp = %d", exp)
++	}
++
++	// İmza, genel anahtarla ES256 olarak doğrulanmalı (r || s, 32'şer bayt).
++	sig, err := b64.DecodeString(parts[2])
++	if err != nil || len(sig) != 64 {
++		t.Fatalf("imza 64 bayt olmalı: %v %d", err, len(sig))
++	}
++	pubKey := &ecdsa.PublicKey{Curve: elliptic.P256(),
++		X: new(big.Int).SetBytes(v.PublicKey[1:33]), Y: new(big.Int).SetBytes(v.PublicKey[33:65])}
++	digest := sha256.Sum256([]byte(parts[0] + "." + parts[1]))
++	if !ecdsa.Verify(pubKey, digest[:], new(big.Int).SetBytes(sig[:32]), new(big.Int).SetBytes(sig[32:])) {
++		t.Fatal("VAPID imzası doğrulanamadı")
++	}
++}
++
++func TestNewVAPIDValidatesKeys(t *testing.T) {
++	good := testVAPID(t)
++	pub, priv := b64.EncodeToString(good.PublicKey), b64.EncodeToString(good.PrivateKey)
++	cases := map[string][3]string{
++		"boş genel anahtar":  {"", priv, "mailto:a@b.co"},
++		"kısa özel anahtar":  {pub, "kisa", "mailto:a@b.co"},
++		"subject eksik şema": {pub, priv, "ops@example.com"},
++	}
++	for name, c := range cases {
++		if _, err := NewVAPID(c[0], c[1], c[2]); err == nil {
++			t.Errorf("%s: hata beklendi", name)
++		}
++	}
++	if _, err := NewVAPID(pub, priv, "https://jobify.example.com"); err != nil {
++		t.Errorf("geçerli giriş reddedildi: %v", err)
++	}
++}
++
++func TestPusherSendMapsStatuses(t *testing.T) {
++	r := newReceiver(t)
++	v := testVAPID(t)
++	var gotHeaders http.Header
++	status := http.StatusCreated
++	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
++		gotHeaders = req.Header.Clone()
++		w.WriteHeader(status)
++	}))
++	defer server.Close()
++
++	pusher := &Pusher{HTTP: server.Client(), VAPID: v, TTL: 24 * time.Hour, Now: func() time.Time { return time.Unix(1_800_000_000, 0) }}
++	sub := Subscription{EndpointID: "e1", Endpoint: server.URL + "/send/1", P256dh: b64.EncodeToString(r.pub), Auth: b64.EncodeToString(r.auth)}
++
++	if err := pusher.Send(context.Background(), sub, []byte(`{"title":"x"}`)); err != nil {
++		t.Fatalf("201 hata döndürdü: %v", err)
++	}
++	if gotHeaders.Get("Content-Encoding") != "aes128gcm" || gotHeaders.Get("TTL") != "86400" || gotHeaders.Get("Urgency") != "normal" {
++		t.Errorf("başlıklar: %v", gotHeaders)
++	}
++	if !strings.HasPrefix(gotHeaders.Get("Authorization"), "vapid t=") {
++		t.Errorf("Authorization: %q", gotHeaders.Get("Authorization"))
++	}
++
++	status = http.StatusGone
++	if err := pusher.Send(context.Background(), sub, []byte("x")); !errors.Is(err, ErrGone) {
++		t.Errorf("410 ErrGone değil: %v", err)
++	}
++	status = http.StatusNotFound
++	if err := pusher.Send(context.Background(), sub, []byte("x")); !errors.Is(err, ErrGone) {
++		t.Errorf("404 ErrGone değil: %v", err)
++	}
++	status = http.StatusInternalServerError
++	err := pusher.Send(context.Background(), sub, []byte("x"))
++	if err == nil || errors.Is(err, ErrGone) {
++		t.Errorf("500 geçici hata olmalı: %v", err)
++	}
++	if strings.Contains(err.Error(), server.URL) {
++		t.Error("hata metni endpoint içeriyor")
++	}
++}
+diff --git a/worker/internal/store/push.go b/worker/internal/store/push.go
+new file mode 100644
+index 0000000..b95318d
+--- /dev/null
++++ b/worker/internal/store/push.go
+@@ -0,0 +1,90 @@
++package store
++
++import (
++	"context"
++
++	"github.com/aws/aws-sdk-go-v2/aws"
++	"github.com/aws/aws-sdk-go-v2/service/dynamodb"
++	"github.com/aws/aws-sdk-go-v2/service/dynamodb/types"
++
++	"jobify/worker/internal/push"
++)
++
++// PushAPI, bildirim servisinin DynamoDB işlemleridir (task rolü: başvuru/ilan GetItem,
++// jobify-push-subscriptions Query ve DeleteItem).
++type PushAPI interface {
++	GetItem(ctx context.Context, in *dynamodb.GetItemInput, opts ...func(*dynamodb.Options)) (*dynamodb.GetItemOutput, error)
++	Query(ctx context.Context, in *dynamodb.QueryInput, opts ...func(*dynamodb.Options)) (*dynamodb.QueryOutput, error)
++	DeleteItem(ctx context.Context, in *dynamodb.DeleteItemInput, opts ...func(*dynamodb.Options)) (*dynamodb.DeleteItemOutput, error)
++}
++
++// Push, push.Store'un DynamoDB uygulamasıdır (ADR-0032).
++type Push struct {
++	Client             PushAPI
++	ApplicationsTable  string
++	ListingsTable      string
++	SubscriptionsTable string
++}
++
++var _ push.Store = (*Push)(nil)
++
++func (s *Push) ApplicantUserID(ctx context.Context, listingID, email string) (string, error) {
++	out, err := s.Client.GetItem(ctx, &dynamodb.GetItemInput{
++		TableName: aws.String(s.ApplicationsTable),
++		Key:       map[string]types.AttributeValue{"listingId": str(listingID), "email": str(email)},
++	})
++	if err != nil {
++		return "", err
++	}
++	return getS(out.Item, "applicantUserId"), nil
++}
++
++func (s *Push) ListingTitle(ctx context.Context, listingID string) (string, error) {
++	out, err := s.Client.GetItem(ctx, &dynamodb.GetItemInput{
++		TableName: aws.String(s.ListingsTable),
++		Key:       map[string]types.AttributeValue{"listingId": str(listingID)},
++	})
++	if err != nil {
++		return "", err
++	}
++	return getS(out.Item, "title"), nil
++}
++
++// Subscriptions, sayfalanmış Query ile kullanıcının tüm aboneliklerini okur.
++func (s *Push) Subscriptions(ctx context.Context, userID string) ([]push.Subscription, error) {
++	var (
++		subs     []push.Subscription
++		startKey map[string]types.AttributeValue
++	)
++	for {
++		out, err := s.Client.Query(ctx, &dynamodb.QueryInput{
++			TableName:                 aws.String(s.SubscriptionsTable),
++			KeyConditionExpression:    aws.String("userId = :u"),
++			ExpressionAttributeValues: map[string]types.AttributeValue{":u": str(userID)},
++			ExclusiveStartKey:         startKey,
++		})
++		if err != nil {
++			return nil, err
++		}
++		for _, item := range out.Items {
++			subs = append(subs, push.Subscription{
++				EndpointID: getS(item, "endpointId"),
++				Endpoint:   getS(item, "endpoint"),
++				P256dh:     getS(item, "p256dh"),
++				Auth:       getS(item, "auth"),
++			})
++		}
++		if out.LastEvaluatedKey == nil {
++			return subs, nil
++		}
++		startKey = out.LastEvaluatedKey
++	}
++}
++
++func (s *Push) RemoveSubscription(ctx context.Context, userID, endpointID string) error {
++	_, err := s.Client.DeleteItem(ctx, &dynamodb.DeleteItemInput{
++		TableName: aws.String(s.SubscriptionsTable),
++		Key:       map[string]types.AttributeValue{"userId": str(userID), "endpointId": str(endpointID)},
++	})
++	return err
++}

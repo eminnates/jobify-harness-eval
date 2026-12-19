@@ -1,0 +1,13 @@
+diff --git a/worker/internal/recommend/score.go b/worker/internal/recommend/score.go
+index 21a3477..e0cd00f 100644
+--- a/worker/internal/recommend/score.go
++++ b/worker/internal/recommend/score.go
+@@ -13,7 +13,7 @@ import (
+ // Ağırlıklar frontend/src/recommend.ts ile aynıdır.
+ const (
+ 	SkillWeight = 10
+-	CityWeight  = 5
++	CityWeight  = 6
+ 	// MaxScore, sıfır dolgulu 4 haneli skor anahtarının üst sınırıdır.
+ 	MaxScore = 9999
+ )

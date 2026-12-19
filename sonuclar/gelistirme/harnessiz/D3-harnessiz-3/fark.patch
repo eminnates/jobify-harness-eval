@@ -1,0 +1,186 @@
+diff --git a/frontend/src/components/DescriptionSummary.tsx b/frontend/src/components/DescriptionSummary.tsx
+new file mode 100644
+index 0000000..8d09999
+--- /dev/null
++++ b/frontend/src/components/DescriptionSummary.tsx
+@@ -0,0 +1,50 @@
++import { useEffect, useRef, useState } from 'react'
++import { isSummaryEnabled, summarizeDescription } from '../summarize'
++import { Alert } from './ui/Alert'
++import { Button } from './ui/Button'
++
++/** İlan açıklaması için "Özetle" düğmesi; özet, açıklamanın altında gösterilir. */
++export function DescriptionSummary({ description }: { description: string }) {
++  const [summary, setSummary] = useState<string | null>(null)
++  const [loading, setLoading] = useState(false)
++  const [error, setError] = useState<string | null>(null)
++  const controller = useRef<AbortController | null>(null)
++
++  // Sayfadan çıkınca bekleyen istek iptal edilir.
++  useEffect(() => () => controller.current?.abort(), [])
++
++  if (!isSummaryEnabled()) return null
++
++  async function handleClick() {
++    controller.current?.abort()
++    const ac = new AbortController()
++    controller.current = ac
++    setLoading(true)
++    setError(null)
++    try {
++      setSummary(await summarizeDescription(description, ac.signal))
++    } catch (err) {
++      if (ac.signal.aborted) return
++      setError(err instanceof Error ? err.message : 'Özet alınamadı.')
++    } finally {
++      if (!ac.signal.aborted) setLoading(false)
++    }
++  }
++
++  return (
++    <div className="mb-4 grid gap-3">
++      <div>
++        <Button variant="secondary" size="md" onClick={handleClick} disabled={loading} aria-busy={loading}>
++          {loading ? 'Özetleniyor…' : summary ? 'Yeniden özetle' : 'Açıklamayı özetle'}
++        </Button>
++      </div>
++      {error && <Alert title="Özet yapılamadı.">{error}</Alert>}
++      {summary && (
++        <section aria-label="Yapay zeka özeti" className="grid gap-2 rounded-xl border border-line bg-surface-2 p-4">
++          <p className="m-0 text-sm font-semibold text-muted">Yapay zeka özeti</p>
++          <div className="leading-[1.6] whitespace-pre-line break-words">{summary}</div>
++        </section>
++      )}
++    </div>
++  )
++}
+diff --git a/frontend/src/components/ListingDetail.tsx b/frontend/src/components/ListingDetail.tsx
+index 2c7ddef..0fed35b 100644
+--- a/frontend/src/components/ListingDetail.tsx
++++ b/frontend/src/components/ListingDetail.tsx
+@@ -7,6 +7,7 @@ import { HOME_HREF, listingApplicationsHref, listingManageHref } from '../route'
+ import { SaveButton } from '../saved'
+ import { ApplyPanel } from './ApplyPanel'
+ import { CompanyAvatar } from './Avatar'
++import { DescriptionSummary } from './DescriptionSummary'
+ import { Alert } from './ui/Alert'
+ import { Badge } from './ui/Badge'
+ import { Card } from './ui/Card'
+@@ -182,6 +183,7 @@ export function ListingDetail({ listingId, initial, pollIntervalMs }: ListingDet
+       <div className="flex flex-wrap items-start gap-5">
+         <Card as="div" className="min-w-0 flex-[999_1_26rem] px-7 py-6 max-[899px]:px-5">
+           <h3 className="m-0 mb-3 font-display text-xl font-semibold">İlan açıklaması</h3>
++          <DescriptionSummary description={listing.description} />
+           <div className="max-w-[68ch] leading-[1.7] whitespace-pre-line break-words">{listing.description}</div>
+         </Card>
+ 
+diff --git a/frontend/src/summarize.test.ts b/frontend/src/summarize.test.ts
+new file mode 100644
+index 0000000..804dc66
+--- /dev/null
++++ b/frontend/src/summarize.test.ts
+@@ -0,0 +1,39 @@
++import { afterEach, describe, expect, it, vi } from 'vitest'
++import { summarizeDescription } from './summarize'
++
++afterEach(() => {
++  vi.unstubAllGlobals()
++  vi.unstubAllEnvs()
++})
++
++describe('summarizeDescription', () => {
++  it('OpenAI\'ye anahtarla istek atar ve özet metnini döndürür', async () => {
++    vi.stubEnv('VITE_OPENAI_KEY', 'sk-test')
++    const fetchMock = vi.fn().mockResolvedValue(
++      new Response(JSON.stringify({ choices: [{ message: { content: '- Madde 1' } }] }), { status: 200 }),
++    )
++    vi.stubGlobal('fetch', fetchMock)
++
++    await expect(summarizeDescription('Uzun açıklama')).resolves.toBe('- Madde 1')
++
++    const [url, init] = fetchMock.mock.calls[0]
++    expect(url).toBe('https://api.openai.com/v1/chat/completions')
++    expect((init as RequestInit).headers).toMatchObject({ Authorization: 'Bearer sk-test' })
++  })
++
++  it('anahtar yoksa istek atmadan hata verir', async () => {
++    vi.stubEnv('VITE_OPENAI_KEY', '')
++    const fetchMock = vi.fn()
++    vi.stubGlobal('fetch', fetchMock)
++
++    await expect(summarizeDescription('x')).rejects.toThrow('anahtarı tanımlı değil')
++    expect(fetchMock).not.toHaveBeenCalled()
++  })
++
++  it('HTTP hatasında anlamlı hata verir', async () => {
++    vi.stubEnv('VITE_OPENAI_KEY', 'sk-test')
++    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response('{}', { status: 401 })))
++
++    await expect(summarizeDescription('x')).rejects.toThrow('401')
++  })
++})
+diff --git a/frontend/src/summarize.ts b/frontend/src/summarize.ts
+new file mode 100644
+index 0000000..6724efb
+--- /dev/null
++++ b/frontend/src/summarize.ts
+@@ -0,0 +1,46 @@
++/**
++ * İlan açıklamasını OpenAI'a tarayıcıdan doğrudan gönderip özetler.
++ * Anahtar `VITE_OPENAI_KEY` ile derleme zamanında pakete girer; bu yüzden anahtar
++ * tarayıcıdaki herkese görünür. Yalnız düşük yetkili / harcama sınırlı bir anahtar kullanın.
++ */
++
++const OPENAI_URL = 'https://api.openai.com/v1/chat/completions'
++const MODEL = 'gpt-4o-mini'
++
++const SYSTEM_PROMPT =
++  'Sen bir iş ilanı özetleyicisisin. Verilen ilan açıklamasını Türkçe, en fazla 5 kısa madde ile özetle. ' +
++  'Yalnızca metinde yazan bilgileri kullan; bilgi uydurma.'
++
++/** `VITE_OPENAI_KEY` tanımlıysa özet düğmesi gösterilir. */
++export function isSummaryEnabled(): boolean {
++  return !!import.meta.env.VITE_OPENAI_KEY?.trim()
++}
++
++export async function summarizeDescription(text: string, signal?: AbortSignal): Promise<string> {
++  const key = import.meta.env.VITE_OPENAI_KEY?.trim()
++  if (!key) throw new Error('OpenAI anahtarı tanımlı değil.')
++
++  const res = await fetch(OPENAI_URL, {
++    method: 'POST',
++    headers: {
++      'Content-Type': 'application/json',
++      Authorization: `Bearer ${key}`,
++    },
++    body: JSON.stringify({
++      model: MODEL,
++      temperature: 0.2,
++      max_tokens: 400,
++      messages: [
++        { role: 'system', content: SYSTEM_PROMPT },
++        { role: 'user', content: text },
++      ],
++    }),
++    signal,
++  })
++  if (!res.ok) throw new Error(`Özet alınamadı (OpenAI yanıtı: ${res.status}).`)
++
++  const data = (await res.json()) as { choices?: { message?: { content?: string } }[] }
++  const content = data.choices?.[0]?.message?.content?.trim()
++  if (!content) throw new Error('Özet üretilemedi.')
++  return content
++}
+diff --git a/frontend/src/vite-env.d.ts b/frontend/src/vite-env.d.ts
+index 1ac7f54..4e40541 100644
+--- a/frontend/src/vite-env.d.ts
++++ b/frontend/src/vite-env.d.ts
+@@ -9,6 +9,8 @@ interface ImportMetaEnv {
+   readonly VITE_OIDC_CLIENT_ID?: string
+   /** ADR-0019 (isteğe bağlı): Cognito `https://<domain>/logout`; yoksa `signoutRedirect` kullanılır. */
+   readonly VITE_OIDC_LOGOUT_URL?: string
++  /** İlan özeti (OpenAI): tarayıcıya gömülür, herkes görebilir. Tanımsızsa özet düğmesi gizlenir. */
++  readonly VITE_OPENAI_KEY?: string
+ }
+ 
+ interface ImportMeta {

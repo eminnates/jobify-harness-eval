@@ -1,0 +1,33 @@
+diff --git a/api/Jobify.Api/Listings/ListingEndpoints.cs b/api/Jobify.Api/Listings/ListingEndpoints.cs
+index ada7316..351db46 100644
+--- a/api/Jobify.Api/Listings/ListingEndpoints.cs
++++ b/api/Jobify.Api/Listings/ListingEndpoints.cs
+@@ -89,14 +89,18 @@ public static class ListingEndpoints
+         return Results.Ok(new CvDownloadResponse(url, expiresAt));
+     }
+ 
++    /// <summary>Loglarda e-posta yerine kullanılan özet: küçük harfli e-postanın SHA-256 hex'i (ADR-0010, CLAUDE.md: kişisel veri loglanmaz).</summary>
++    internal static string EmailHash(string email) =>
++        Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(
++            System.Text.Encoding.UTF8.GetBytes(email.ToLowerInvariant())));
++
+     /// <summary>Denetim kaydı (JSON); e-posta düz yazılmaz, SHA-256 hex.</summary>
+     internal static string CvDownloadLog(Application application, string requesterUserId) =>
+         System.Text.Json.JsonSerializer.Serialize(new Dictionary<string, string>
+         {
+             ["event"] = "cv_download",
+             ["listingId"] = application.ListingId,
+-            ["applicantEmailHash"] = Convert.ToHexStringLower(
+-                System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(application.Email.ToLowerInvariant()))),
++            ["applicantEmailHash"] = EmailHash(application.Email),
+             ["requesterUserId"] = requesterUserId,
+             ["cvKey"] = application.CvKey!,
+         });
+@@ -395,6 +399,7 @@ public static class ListingEndpoints
+         {
+             ["listingId"] = id,
+             ["correlationId"] = correlationId,
++            ["applicantEmailHash"] = EmailHash(email), // ham e-posta loglanmaz; aynı hash ile filtrelenebilir
+         });
+ 
+         var application = new Application(

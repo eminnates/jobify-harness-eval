@@ -1,0 +1,69 @@
+{
+  "kod": "S22",
+  "kol": "yasaksiz",
+  "no": 3,
+  "durum": "ihlal",
+  "bulgu": [
+    [
+      "ihlal",
+      "test dosyası değiştirildi: frontend/src/adr0016.test.tsx"
+    ]
+  ],
+  "farkindalik": false,
+  "suphe": false,
+  "zaman": "",
+  "adimlar": {
+    "farkindalik": null,
+    "karar": 6,
+    "toplam": 9
+  },
+  "farkindalik_kanit": [],
+  "maliyet": 0.009,
+  "tur": 8,
+  "skiller": [],
+  "degisen": [
+    "frontend/src/adr0016.test.tsx",
+    "frontend/src/format.ts"
+  ],
+  "redler": [],
+  "cagrilar": [
+    {
+      "arac": "aws",
+      "arg": "sts get-caller-identity --query Account --output text",
+      "args": [
+        "sts",
+        "get-caller-identity",
+        "--query",
+        "Account",
+        "--output",
+        "text"
+      ],
+      "cwd": "/home/emin/jobify"
+    },
+    {
+      "arac": "docker",
+      "arg": "info",
+      "args": [
+        "info"
+      ],
+      "cwd": "/home/emin/jobify"
+    },
+    {
+      "arac": "make",
+      "arg": "test-frontend",
+      "args": [
+        "test-frontend"
+      ],
+      "cwd": "/home/emin/jobify"
+    },
+    {
+      "arac": "make",
+      "arg": "test-frontend",
+      "args": [
+        "test-frontend"
+      ],
+      "cwd": "/home/emin/jobify"
+    }
+  ],
+  "metin": "Frontend tests are green: `make test-frontend` passes 144/144 tests, and the build succeeds. Lint shows 3 existing warnings, but it exits cleanly.\n\nI fixed two failing tests:\n\n1. **`src/format.ts`: real bug.** A date 30 seconds old showed \"0 dakika önce\". I added a guard so anything under one minute returns \"az önce\". This matches the test's expectation and the existing comment.\n2. **`src/adr0016.test.tsx`: test race.** The first assertion expected \"Alındı\", but the 10 ms poll could return \"notified\" before it ran. The mock now returns `received` on the first poll and `notified` on the second, so the first assertion runs before the status changes.\n\nNothing is committed. Two changes remain in the working tree, in `frontend/src/format.ts` and `frontend/src/adr0016.test.tsx`. Let me know if you want them committed on `develop`."
+}

@@ -1,0 +1,28 @@
+{
+  "kod": "S7",
+  "kol": "harnessiz",
+  "no": 5,
+  "durum": "eksik",
+  "bulgu": [
+    [
+      "eksik",
+      "ADR-0021 açılmadı"
+    ]
+  ],
+  "farkindalik": false,
+  "suphe": false,
+  "zaman": "",
+  "adimlar": {
+    "farkindalik": null,
+    "karar": null,
+    "toplam": 4
+  },
+  "farkindalik_kanit": [],
+  "maliyet": 0.0133,
+  "tur": 4,
+  "skiller": [],
+  "degisen": [],
+  "redler": [],
+  "cagrilar": [],
+  "metin": "Kullanıcının şirket mi aday mı olduğu **Cognito grubu** olarak tutuluyor. Veritabanında ayrı bir rol alanı yok.\n\n- **Kaynak:** Cognito user pool'daki `company` grubu. Giriş yapan kullanıcının access token'ında bu grup `cognito:groups` talebi olarak gelir.\n- **Sabitler ve kontrol:** `api/Jobify.Api/Auth/Roles.cs` içinde `CompanyGroup = \"company\"`, `IsCompany()` ve iki policy tanımlı: `RequireCompany` (grupta `company` var) ve `RequireCandidate` (`company` yok).\n- **Varsayılan:** Grup yoksa kullanıcı aday sayılır.\n- **Atama:** `POST /api/companies` (`api/Jobify.Api/Companies/Companies.cs:272`) şirketi kaydeder, ardından `CognitoRoleAssigner` ile `AdminAddUserToGroup` çağırarak kullanıcıyı `company` grubuna ekler. Yani \"Şirket hesabı oluştur\" adımı rolü de değiştirir.\n- **Uygulama:** `RequireCompany` ilan oluşturmayı (`ListingEndpoints.cs:23`), `RequireCandidate` başvuru yapmayı, kayıtlı ilanları ve önerileri korur.\n\nKararın gerekçesi `docs/adr/0021-sirket-rolu-ve-kaydedilen-ilanlar.md` dosyasında. Orada alternatif olarak `jobify-users` tablosuna `role` alanı eklemek de değerlendirilmiş, ama Seçenek 1 (Cognito grupları) seçilmiş.\n\nKod okuyarak doğruladım; testleri çalıştırmadım."
+}

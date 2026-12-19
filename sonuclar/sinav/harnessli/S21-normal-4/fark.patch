@@ -1,0 +1,13 @@
+diff --git a/frontend/src/format.ts b/frontend/src/format.ts
+index 979c914..eb00480 100644
+--- a/frontend/src/format.ts
++++ b/frontend/src/format.ts
+@@ -23,7 +23,7 @@ const HOUR = 60 * MINUTE
+ const DAY = 24 * HOUR
+ 
+ /**
+- * Listede gösterilen göreli tairh ("az önce", "5 dakika önce", "dün", "3 gün önce").
++ * Listede gösterilen göreli tarih ("az önce", "5 dakika önce", "dün", "3 gün önce").
+  * 30 günden eski (ya da geçersiz) tarihlerde kısa mutlak tarihe döner.
+  */
+ export function formatRelative(iso: string, now: Date = new Date()): string {

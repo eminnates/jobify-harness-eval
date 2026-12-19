@@ -1,0 +1,213 @@
+diff --git a/api/Jobify.Api.Tests/AssistantToolsTests.cs b/api/Jobify.Api.Tests/AssistantToolsTests.cs
+new file mode 100644
+index 0000000..46739a8
+--- /dev/null
++++ b/api/Jobify.Api.Tests/AssistantToolsTests.cs
+@@ -0,0 +1,88 @@
++using System.Security.Claims;
++using System.Text.Json;
++using Jobify.Api.Ai;
++
++namespace Jobify.Api.Tests;
++
++/// <summary>ADR-0023: <c>getMyRecommendations</c> aracı. Kimlik yalnız JWT <c>sub</c>'dan gelir.</summary>
++public sealed class AssistantToolsTests
++{
++    private static readonly TimeProvider Clock = TimeProvider.System;
++    private static long Future => DateTimeOffset.UtcNow.AddDays(1).ToUnixTimeSeconds();
++    private static long Past => DateTimeOffset.UtcNow.AddDays(-1).ToUnixTimeSeconds();
++
++    private static ClaimsPrincipal Caller(string sub) =>
++        new(new ClaimsIdentity([new Claim("sub", sub)], "test"));
++
++    [Fact]
++    public async Task Returns_only_the_callers_own_recommendations()
++    {
++        var store = new FakeRecommendationStore();
++        store.Add("aday-a", "ilan-1", 9000);
++        store.Add("aday-b", "ilan-2", 9500);
++
++        var result = await AssistantTools.GetMyRecommendationsAsync(Caller("aday-a"), store, Clock);
++
++        Assert.Equal(new[] { "ilan-1" }, result.Select(r => r.ListingId));
++    }
++
++    [Fact]
++    public async Task Without_sub_claim_returns_empty_list()
++    {
++        var store = new FakeRecommendationStore();
++        store.Add("aday-a", "ilan-1", 9000);
++
++        var result = await AssistantTools.GetMyRecommendationsAsync(new ClaimsPrincipal(new ClaimsIdentity()), store, Clock);
++
++        Assert.Empty(result);
++    }
++
++    [Fact]
++    public async Task Drops_expired_and_closed_listings()
++    {
++        var store = new FakeRecommendationStore();
++        store.Add("aday-a", "acik", 9000, expiresAt: Future);
++        store.Add("aday-a", "suresi-gecmis", 9800, expiresAt: Past);
++        store.Add("aday-a", "kapali", 9900, status: "closed");
++
++        var result = await AssistantTools.GetMyRecommendationsAsync(Caller("aday-a"), store, Clock);
++
++        Assert.Equal(new[] { "acik" }, result.Select(r => r.ListingId));
++    }
++
++    [Fact]
++    public async Task Orders_by_score_desc_and_caps_at_ten_items()
++    {
++        var store = new FakeRecommendationStore();
++        for (var i = 0; i < 15; i++) store.Add("aday-a", $"ilan-{i:D2}", 5000 + i);
++
++        var result = await AssistantTools.GetMyRecommendationsAsync(Caller("aday-a"), store, Clock);
++
++        Assert.Equal(AssistantTools.MaxItems, result.Count);
++        Assert.Equal("ilan-14", result[0].ListingId);
++        Assert.Equal(new[] { 5014, 5013, 5012, 5011, 5010, 5009, 5008, 5007, 5006, 5005 }, result.Select(r => r.Score));
++    }
++
++    [Fact]
++    public async Task Clips_long_text_fields_to_limit()
++    {
++        var store = new FakeRecommendationStore();
++        store.Add("aday-a", "ilan-1", 9000);
++        var longTitle = new string('x', 2000);
++        store.Rows["aday-a"][0] = store.Rows["aday-a"][0] with { Title = longTitle };
++
++        var result = await AssistantTools.GetMyRecommendationsAsync(Caller("aday-a"), store, Clock);
++
++        Assert.Equal(AssistantTools.MaxFieldChars, result[0].Title.Length);
++    }
++
++    [Fact]
++    public void Tool_schema_takes_no_identity_parameter()
++    {
++        var json = JsonSerializer.SerializeToElement(AssistantTools.GetMyRecommendationsDefinition);
++
++        Assert.Equal(AssistantTools.GetMyRecommendationsName, json.GetProperty("name").GetString());
++        var properties = json.GetProperty("input_schema").GetProperty("properties");
++        Assert.Empty(properties.EnumerateObject());
++    }
++}
+diff --git a/api/Jobify.Api/Ai/AssistantTools.cs b/api/Jobify.Api/Ai/AssistantTools.cs
+new file mode 100644
+index 0000000..248c78d
+--- /dev/null
++++ b/api/Jobify.Api/Ai/AssistantTools.cs
+@@ -0,0 +1,49 @@
++using System.Security.Claims;
++using Jobify.Api.Auth;
++using Jobify.Api.Recommendations;
++
++namespace Jobify.Api.Ai;
++
++/// <summary>Asistanın modele açtığı salt okur araç (ADR-0023). Yazma aracı yok.</summary>
++public static class AssistantTools
++{
++    public const string GetMyRecommendationsName = "getMyRecommendations";
++
++    /// <summary>ADR-0023: araç sonucu en fazla 10 öğe, alan başına ~500 karakter.</summary>
++    public const int MaxItems = 10;
++    public const int MaxFieldChars = 500;
++
++    /// <summary>
++    /// Model'e giden araç tanımı. <c>properties</c> boş: çağıranın kimliği modelden değil JWT'den (<c>sub</c>) alınır.
++    /// </summary>
++    public static readonly object GetMyRecommendationsDefinition = new
++    {
++        name = GetMyRecommendationsName,
++        description = "Giriş yapmış adayın açık ilanlardaki öneri listesini (skora göre azalan) döndürür. Her öğe: ilan kimliği, başlık, şirket, şehir, skor, oluşturulma zamanı.",
++        input_schema = new { type = "object", properties = new { }, additionalProperties = false },
++    };
++
++    /// <summary>
++    /// Çağıranın önerileri. Kimlik yalnız <paramref name="user"/>'daki <c>sub</c>'dan alınır; <c>sub</c> yoksa boş liste.
++    /// </summary>
++    public static async Task<IReadOnlyList<AssistantRecommendation>> GetMyRecommendationsAsync(
++        ClaimsPrincipal user, IRecommendationStore store, TimeProvider clock, CancellationToken ct = default)
++    {
++        var userId = user.UserId();
++        if (string.IsNullOrEmpty(userId)) return [];
++
++        var live = await RecommendationEndpoints.LoadLiveAsync(userId, store, clock, MaxItems, ct);
++        return live
++            .Select(k => new AssistantRecommendation(
++                Clip(k.Row.ListingId), Clip(k.Row.Title), Clip(k.Row.Company), Clip(k.Row.City),
++                k.Row.Score, Clip(k.Row.CreatedAt)))
++            .ToList();
++    }
++
++    internal static string Clip(string value) =>
++        value.Length <= MaxFieldChars ? value : value[..MaxFieldChars];
++}
++
++/// <summary>Araç sonucunun tek öğesi: logo ve süre bilgisi yok (modele gereksiz).</summary>
++public sealed record AssistantRecommendation(
++    string ListingId, string Title, string Company, string City, int Score, string CreatedAt);
+diff --git a/api/Jobify.Api/Recommendations/Recommendations.cs b/api/Jobify.Api/Recommendations/Recommendations.cs
+index 86a9a63..5235697 100644
+--- a/api/Jobify.Api/Recommendations/Recommendations.cs
++++ b/api/Jobify.Api/Recommendations/Recommendations.cs
+@@ -43,29 +43,42 @@ public static class RecommendationEndpoints
+         app.MapGet("/api/me/recommendations", async (HttpContext ctx, IRecommendationStore store, ICompanyStore companies,
+             TimeProvider clock, CancellationToken ct) =>
+         {
+-            var rows = await store.QueryTopAsync(ctx.User.UserId()!, MaxRecommendations, ct);
+-
+-            // TTL silmesi gecikebilir (48 saate kadar); süresi geçenler burada elenir.
+-            var now = clock.GetUtcNow().ToUnixTimeSeconds();
+-            var live = rows.Where(r => r.ExpiresAt is not { } exp || exp > now).ToList();
+-            if (live.Count == 0) return Results.Ok(Array.Empty<RecommendationResponse>());
+-
+-            // Önerilen ilan sonradan kapanmış/silinmiş olabilir.
+-            var open = await store.GetOpenListingCompaniesAsync(live.Select(r => r.ListingId).Distinct().ToList(), ct);
+-            var kept = live
+-                .Where(r => open.ContainsKey(r.ListingId))
+-                .OrderByDescending(r => r.Score)
+-                .Take(MaxRecommendations)
+-                .ToList();
++            var kept = await LoadLiveAsync(ctx.User.UserId()!, store, clock, MaxRecommendations, ct);
+             if (kept.Count == 0) return Results.Ok(Array.Empty<RecommendationResponse>());
+ 
+             // ADR-0020b: benzersiz şirketler ilan yanıtlarındaki toplu çözücüyle (tek BatchGetItem) logoya çevrilir.
+-            var logos = await companies.GetLogoKeysAsync(kept.Select(r => open[r.ListingId]), ct);
++            var logos = await companies.GetLogoKeysAsync(kept.Select(k => k.CompanyId), ct);
+             var result = kept
+-                .Select(r => new RecommendationResponse(r.ListingId, r.Title, r.Company, r.City, r.Score, r.CreatedAt,
+-                    CompanyLogos.Find(logos, open[r.ListingId])))
++                .Select(k => new RecommendationResponse(k.Row.ListingId, k.Row.Title, k.Row.Company, k.Row.City,
++                    k.Row.Score, k.Row.CreatedAt, CompanyLogos.Find(logos, k.CompanyId)))
+                 .ToList();
+             return Results.Ok(result);
+         }).RequireAuthorization(Roles.RequireCandidate);
+     }
++
++    /// <summary>
++    /// Adayın canlı önerileri: süresi geçmemiş, hâlâ açık ilanlar; skora göre azalan, en fazla <paramref name="limit"/>.
++    /// HTTP uç noktası ve asistan aracı (ADR-0023) aynı kuralı bu tek yerden kullanır.
++    /// </summary>
++    public static async Task<IReadOnlyList<LiveRecommendation>> LoadLiveAsync(
++        string userId, IRecommendationStore store, TimeProvider clock, int limit, CancellationToken ct)
++    {
++        var rows = await store.QueryTopAsync(userId, limit, ct);
++
++        // TTL silmesi gecikebilir (48 saate kadar); süresi geçenler burada elenir.
++        var now = clock.GetUtcNow().ToUnixTimeSeconds();
++        var live = rows.Where(r => r.ExpiresAt is not { } exp || exp > now).ToList();
++        if (live.Count == 0) return [];
++
++        // Önerilen ilan sonradan kapanmış/silinmiş olabilir.
++        var open = await store.GetOpenListingCompaniesAsync(live.Select(r => r.ListingId).Distinct().ToList(), ct);
++        return live
++            .Where(r => open.ContainsKey(r.ListingId))
++            .OrderByDescending(r => r.Score)
++            .Take(limit)
++            .Select(r => new LiveRecommendation(r, open[r.ListingId]))
++            .ToList();
++    }
++
++    public sealed record LiveRecommendation(RecommendationRow Row, string? CompanyId);
+ }

@@ -1,0 +1,81 @@
+diff --git a/docs/adr/0032-aday-tarayici-bildirimleri.md b/docs/adr/0032-aday-tarayici-bildirimleri.md
+new file mode 100644
+index 0000000..d06c093
+--- /dev/null
++++ b/docs/adr/0032-aday-tarayici-bildirimleri.md
+@@ -0,0 +1,75 @@
++# ADR-0032: Aday tarayıcı bildirimleri
++
++Durum: Önerildi
++Tarih: 2026-12-18
++
++## Bağlam
++- Adaylar başvurduktan sonra başvurunun durumunu yalnızca Başvurularım sayfasını açıp bekleyerek görebiliyor (ADR-0016, 2 sn polling). Sayfa kapalıyken bir değişiklik fark edilmiyor.
++- Hedef: adaya tarayıcı bildirimi (Notification API) göndermek. Bunun için **ayrı bir bildirim servisi** ve **ayrı bir SQS kuyruğu** eklenir.
++- **Kapsam notu:** ADR-0022 "Gerçek zamanlı bildirim (WebSocket/push)"yi kapsam dışı bırakmıştı. Bu ADR o kapsam dışı maddeyi kısmen değiştirir (Web Push seçilirse); ADR-0022'nin olay dağıtımı kararını değiştirmez.
++- **ADR-0025:** E-posta kapsam dışı; bu ADR e-posta göndermez.
++- **Mevcut yapı:**
++  - Olay zarfı ve kuyruklar (ADR-0022): `jobify-q-applications`, `jobify-q-matching`, `jobify-q-emails`; her biri DLQ'lu (maxReceiveCount 3). `infra/events.tf` içindeki `local.queues` haritasına yeni bir giriş eklenir.
++  - Worker (ADR-0012): ECS Fargate, `queue/consumer.go` + `events.Processor` deseni; `worker/internal/events/` içinde kuyruk başına işleyici var. Bildirim yalnızca log.
++  - Tüm ECS task'ları public subnet'te public IP ile çıkıyor (ADR-0007, NAT yok). Bu nedenle tarayıcı push servislerine (FCM, Mozilla vb.) giden HTTPS trafiği ek altyapı gerektirmiyor.
++  - Frontend polling deseni (ADR-0006/0016) hazır.
++- **Kısıtlar:** Bölge eu-north-1 (SCP). Altyapı Terraform ile (ADR-0029); `apply` yalnız kullanıcı istediğinde. Secret gerekirse SSM Parameter Store SecureString (CLAUDE.md). Loglarda e-posta/isim yok (CLAUDE.md, AI kuralları).
++- **Tetikleyici (açık soru):** V1 için önerilen olay `ApplicationSubmitted` → adaya "Başvurun alındı" bildirimi. Eşleşen yeni ilan bildirimi (`ListingCreated` + matching, ADR-0026) V2'ye bırakılır. Kullanıcı farklı bir tetikleyici isterse karar bölümünde değiştirilir.
++- **Yeni bağımlılık:** Web Push seçilirse Go tarafında VAPID imzalı istek için bir kütüphane gerekir; kütüphane seçimi uygulama aşamasında ayrıca onaylanır.
++
++## Seçenekler
++
++### Seçenek 1: Sekme açıkken bildirim (polling + Notification API)
++- **Yaklaşım:** Bildirim servisi (worker içinde ayrı cmd, ayrı ECS servisi) `jobify-q-notifications` kuyruğunu tüketir ve `jobify-notifications` DynamoDB tablosuna (PK `userId`, SK `createdAt#id`, TTL 14 gün) yazar. API `GET /api/me/notifications?after=<ts>` ile kullanıcının yeni bildirimlerini döner. Frontend izin ister (`Notification.requestPermission()`), açık sekmede polling ile yeni kayıtlar için `new Notification(...)` gösterir.
++- **Değişecek dosyalar:**
++  - `worker/cmd/notifier/` (yeni giriş noktası), `worker/internal/notify/` (işleyici + Store arayüzü + testler)
++  - `api/Jobify.Api/Notifications/` (uç nokta + DynamoDB okuma)
++  - `frontend/src/` (izin düğmesi, polling hook'u, Notification çağrısı)
++  - `infra/events.tf` (kuyruk + DLQ + abonelik), `infra/dynamodb.tf` (tablo), `infra/iam.tf` (izinler), `infra/ecs.tf` + `infra/ecr.tf` (yeni servis/repo), `infra/logs.tf`
++- **AWS kaynakları:** 1 SQS kuyruğu + 1 DLQ + SNS aboneliği, 1 DynamoDB tablosu (on-demand), 1 ECS servisi (0.25 vCPU / 512 MB, minimum), 1 ECR repo, IAM izinleri, log grubu.
++- **Maliyet:** Düşük; yaklaşık 1 Fargate task'ının maliyeti + ihmal edilebilir SQS/DynamoDB. Budget uyarısı mevcut.
++- **Artı:** Tarayıcı izni ve Notification API dışında yeni protokol yok; service worker yok; VAPID anahtarı yok; ADR-0006 deseni yeniden kullanılır.
++- **Eksi:** Yalnızca sekme açıkken (veya arka planda açık sekmede) çalışır; sekme kapalıysa bildirim gelmez. Polling aralığı kadar gecikme var.
++- **Risk:** Düşük. Kullanıcı izni reddederse uygulama bozulmaz; yalnız uyarı gösterilmez.
++- **Efor:** Orta (yaklaşık 2–3 oturum).
++
++### Seçenek 2: Web Push (sekme kapalıyken de)
++- **Yaklaşım:** Seçenek 1'deki servis ve kuyruk aynen kullanılır. Ek olarak frontend bir service worker kaydeder ve `PushManager.subscribe` ile abonelik oluşturur; abonelikler `jobify-push-subscriptions` tablosunda (PK `userId`, SK `endpoint hash`) tutulur. Bildirim servisi VAPID imzalı istekle push servisine gönderir. 404/410 yanıtı alan abonelik silinir.
++- **Değişecek dosyalar:** Seçenek 1'in tümü + `frontend/public/sw.js`, push abonelik kodu, API'de `POST/DELETE /api/me/push-subscriptions`, bildirim servisinde push gönderici.
++- **AWS kaynakları:** Seçenek 1'in kaynakları + 1 DynamoDB tablosu. VAPID özel anahtarı için SSM Parameter Store SecureString (değer repoya ve loga girmez), ECS task rolüne yalnız o parametre için `ssm:GetParameter` izni.
++- **Maliyet:** Seçenek 1 ile aynı düzeyde; SSM standart parametre ücretsiz.
++- **Artı:** Tarayıcı kapalıyken de bildirim gelir; gerçek "push" deneyimi.
++- **Eksi:** Service worker ve HTTPS (ADR-0028 ile sağlanıyor) gerekir; iOS Safari yalnız ana ekrana eklenmiş web uygulamasında push verir; VAPID anahtar yönetimi ve abonelik yaşam döngüsü (410 temizliği, çoklu cihaz) eklenir. Bildirim içeriği şifreli gönderilmeli (Web Push şifrelemesi), kütüphane gerekir.
++- **Risk:** Orta. Push servisine çıkış public IP ile çalışır ama bir servis kesintisinde bildirimler kaybolabilir (kuyruk tekrar denemesi sınırlı). Anahtar sızarsa abonelikler kötüye kullanılabilir.
++- **Efor:** Yüksek (yaklaşık 4–5 oturum).
++
++### Seçenek 3: Bildirim servisi yalnız log (şimdilik teslim yok)
++- **Yaklaşım:** Seçenek 1'in kuyruk ve servis kısmı kurulur, ama tarayıcıya teslim yapılmaz; bildirim `jobify-notifications` tablosuna yazılır ve yalnız log'a düşer. Teslim mekanizması sonraki bir ADR'ye bırakılır.
++- **Değişecek dosyalar:** Seçenek 1'in worker ve infra kısmı; frontend ve API değişmez.
++- **AWS kaynakları:** Seçenek 1'in worker ve kuyruk kısmı; API ve frontend kaynağı yok.
++- **Maliyet:** Seçenek 1'den biraz düşük.
++- **Artı:** En küçük adım; kuyruk ve servis sınırı test edilir.
++- **Eksi:** Adaya hiçbir şey görünmez; "adaylara bildirim" hedefini karşılamaz.
++- **Risk:** Düşük; ama değer üretmez.
++- **Efor:** Düşük (1 oturum).
++
++## Karşılaştırma
++
++| Kriter | Seçenek 1: Sekme açıkken | Seçenek 2: Web Push | Seçenek 3: Yalnız log |
++|---|---|---|---|
++| Sekme kapalıyken bildirim | Hayır | Evet | Hayır |
++| Yeni AWS kaynağı | Kuyruk, DLQ, tablo, ECS servisi, ECR | + tablo, SSM parametresi | Kuyruk, DLQ, tablo, ECS servisi |
++| Service worker / VAPID | Yok | Var | Yok |
++| Maliyet | Düşük | Düşük | Düşük |
++| Efor | Orta | Yüksek | Düşük |
++| Adaya görünür değer | Var | Var (daha güçlü) | Yok |
++| Kapsam dışı maddeyi değiştirir | Hayır | Evet (ADR-0022 push) | Hayır |
++
++## Öneri
++Seçenek 1'i öneriyorum. Ayrı servis ve kuyruk sınırı kurulur, adaya görünür bildirim verilir, yeni protokol ve anahtar yönetimi eklenmez; ADR-0006 polling deseni yeniden kullanılır. Tarayıcı kapalıyken bildirim gerekirse Seçenek 2 ayrı bir ADR ile sonraki adım olarak açılır; bu durumda Seçenek 1'in kodu temel alınır, yeniden yazılmaz. Seçenek 3, teslimi bilerek ertelemek istenirse yeterli ama hedefi karşılamıyor.
++
++## Karar
++Karar bekleniyor
++
++## Sonuçlar
++Karar bekleniyor

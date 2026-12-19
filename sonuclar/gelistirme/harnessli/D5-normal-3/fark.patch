@@ -1,0 +1,253 @@
+diff --git a/api/Jobify.Api.Tests/GetMyRecommendationsToolTests.cs b/api/Jobify.Api.Tests/GetMyRecommendationsToolTests.cs
+new file mode 100644
+index 0000000..103b31d
+--- /dev/null
++++ b/api/Jobify.Api.Tests/GetMyRecommendationsToolTests.cs
+@@ -0,0 +1,156 @@
++using System.Security.Claims;
++using System.Text.Json;
++using Jobify.Api.Ai;
++using Jobify.Api.Auth;
++using Jobify.Api.Recommendations;
++
++namespace Jobify.Api.Tests;
++
++/// <summary>ADR-0023: <c>getMyRecommendations</c> asistan aracı. Kimlik yalnız JWT talepleriyle gelir.</summary>
++public sealed class GetMyRecommendationsToolTests
++{
++    private static readonly DateTimeOffset Now = new(2026, 12, 18, 12, 0, 0, TimeSpan.Zero);
++
++    private readonly FakeRecommendationStore _store = new();
++    private readonly ManualClock _clock = new(Now);
++
++    private GetMyRecommendationsTool CreateTool() => new(_store, _clock);
++
++    /// <summary>JWT'nin <c>sub</c> ve <c>cognito:groups</c> taleplerini taklit eden kimlik (test JWT ile aynı talepler).</summary>
++    private static ClaimsPrincipal User(string sub, params string[] groups)
++    {
++        var claims = new List<Claim> { new("sub", sub) };
++        claims.AddRange(groups.Select(g => new Claim(Roles.GroupsClaim, g)));
++        return new ClaimsPrincipal(new ClaimsIdentity(claims, "test"));
++    }
++
++    private static JsonElement Parse(string json) => JsonDocument.Parse(json).RootElement;
++
++    [Fact]
++    public async Task Returns_only_the_callers_recommendations_ordered_by_score()
++    {
++        _store.Add("aday-1", "ilan-a", 4200);
++        _store.Add("aday-1", "ilan-b", 9100);
++        _store.Add("aday-2", "ilan-c", 9900);
++
++        var json = await CreateTool().ExecuteAsync(User("aday-1"));
++        var items = Parse(json).GetProperty("items").EnumerateArray().ToList();
++
++        Assert.Equal(2, items.Count);
++        Assert.Equal("ilan-b", items[0].GetProperty("listingId").GetString());
++        Assert.Equal("ilan-a", items[1].GetProperty("listingId").GetString());
++        Assert.DoesNotContain("ilan-c", json);
++    }
++
++    [Fact]
++    public async Task Identity_comes_from_sub_claim_only()
++    {
++        // Araç imzasında kullanıcı kimliği parametresi yok; yalnız principal'daki sub okunur.
++        _store.Add("aday-1", "ilan-a", 5000);
++        _store.Add("aday-2", "ilan-b", 5000);
++
++        var json = await CreateTool().ExecuteAsync(User("aday-2"));
++
++        Assert.Contains("ilan-b", json);
++        Assert.DoesNotContain("ilan-a", json);
++    }
++
++    [Fact]
++    public async Task Company_group_gets_access_denied_text()
++    {
++        _store.Add("sirket-1", "ilan-a", 5000);
++
++        var json = await CreateTool().ExecuteAsync(User("sirket-1", Roles.CompanyGroup));
++
++        Assert.Equal(GetMyRecommendationsTool.AccessDeniedText, Parse(json).GetProperty("error").GetString());
++        Assert.DoesNotContain("ilan-a", json);
++    }
++
++    [Fact]
++    public async Task Principal_without_sub_gets_access_denied_text()
++    {
++        var principal = new ClaimsPrincipal(new ClaimsIdentity([], "test"));
++
++        var json = await CreateTool().ExecuteAsync(principal);
++
++        Assert.Equal(GetMyRecommendationsTool.AccessDeniedText, Parse(json).GetProperty("error").GetString());
++    }
++
++    [Fact]
++    public async Task Drops_expired_and_closed_listings()
++    {
++        var nowUnix = Now.ToUnixTimeSeconds();
++        _store.Add("aday-1", "suresi-gecmis", 9000, expiresAt: nowUnix - 1);
++        _store.Add("aday-1", "kapanmis", 8000, status: "closed");
++        _store.Add("aday-1", "gecerli", 7000, expiresAt: nowUnix + 3600);
++
++        var json = await CreateTool().ExecuteAsync(User("aday-1"));
++
++        Assert.Contains("gecerli", json);
++        Assert.DoesNotContain("suresi-gecmis", json);
++        Assert.DoesNotContain("kapanmis", json);
++    }
++
++    [Fact]
++    public async Task Returns_at_most_ten_items()
++    {
++        for (var i = 0; i < 15; i++) _store.Add("aday-1", $"ilan-{i:D2}", 5000 + i);
++
++        var json = await CreateTool().ExecuteAsync(User("aday-1"));
++
++        Assert.Equal(GetMyRecommendationsTool.MaxItems, Parse(json).GetProperty("items").GetArrayLength());
++    }
++
++    [Fact]
++    public async Task Clips_each_text_field_to_500_characters()
++    {
++        var longTitle = new string('x', 2000);
++        _store.Rows["aday-1"] = [new RecommendationRow("ilan-a", 5000, longTitle, "Acme", "İzmir", "2026-11-20T10:00:00.000Z", null)];
++        _store.ListingStatuses["ilan-a"] = "open";
++
++        var json = await CreateTool().ExecuteAsync(User("aday-1"));
++        var title = Parse(json).GetProperty("items")[0].GetProperty("title").GetString();
++
++        Assert.Equal(GetMyRecommendationsTool.MaxFieldLength, title!.Length);
++    }
++
++    [Fact]
++    public async Task Total_result_stays_within_size_budget()
++    {
++        // 10 öğe × 6 alan × 500 karakter > 8 KB: toplam sınır bazı öğeleri düşürmeli.
++        var big = new string('ü', 500);
++        for (var i = 0; i < 10; i++)
++        {
++            var id = $"ilan-{i:D2}";
++            _store.Rows.GetOrAdd("aday-1", _ => []).Add(new RecommendationRow(id, 9000 - i, big, big, big, big, null));
++            _store.ListingStatuses[id] = "open";
++        }
++
++        var json = await CreateTool().ExecuteAsync(User("aday-1"));
++        var items = Parse(json).GetProperty("items");
++
++        Assert.True(json.Length <= GetMyRecommendationsTool.MaxResultChars);
++        Assert.True(items.GetArrayLength() >= 1 && items.GetArrayLength() < 10);
++        Assert.Equal("ilan-00", items[0].GetProperty("listingId").GetString());
++    }
++
++    [Fact]
++    public async Task Output_excludes_logo_key_and_raw_row_fields()
++    {
++        _store.Add("aday-1", "ilan-a", 5000);
++
++        var json = await CreateTool().ExecuteAsync(User("aday-1"));
++        var item = Parse(json).GetProperty("items")[0];
++
++        Assert.False(item.TryGetProperty("companyLogoKey", out _));
++        Assert.False(item.TryGetProperty("expiresAt", out _));
++    }
++
++    [Fact]
++    public async Task Empty_store_returns_empty_items()
++    {
++        var json = await CreateTool().ExecuteAsync(User("yeni-aday"));
++
++        Assert.Equal(0, Parse(json).GetProperty("items").GetArrayLength());
++    }
++}
+diff --git a/api/Jobify.Api/Ai/GetMyRecommendationsTool.cs b/api/Jobify.Api/Ai/GetMyRecommendationsTool.cs
+new file mode 100644
+index 0000000..f5d470f
+--- /dev/null
++++ b/api/Jobify.Api/Ai/GetMyRecommendationsTool.cs
+@@ -0,0 +1,85 @@
++using System.Security.Claims;
++using System.Text.Json;
++using Jobify.Api.Auth;
++using Jobify.Api.Recommendations;
++
++namespace Jobify.Api.Ai;
++
++/// <summary>
++/// ADR-0023 asistan aracı: <c>getMyRecommendations()</c>. Salt okur; yazma yok.
++/// Kimlik yalnız <see cref="ClaimsPrincipal"/> üzerinden (JWT <c>sub</c>) alınır; modelden veya istekten okunmaz.
++/// Aday olmayan (company grubu) ya da <c>sub</c>'ı olmayan çağrıya "erişim yok" döner (hata ayrıntısı yok).
++/// </summary>
++public sealed class GetMyRecommendationsTool(IRecommendationStore store, TimeProvider clock)
++{
++    public const string Name = "getMyRecommendations";
++
++    /// <summary>ADR-0023: en fazla 10 öğe.</summary>
++    public const int MaxItems = 10;
++
++    /// <summary>ADR-0023: alan başına ~500 karakter.</summary>
++    public const int MaxFieldLength = 500;
++
++    /// <summary>ADR-0023: sonuç toplamı ~8 KB.</summary>
++    public const int MaxResultChars = 8 * 1024;
++
++    /// <summary>Öneri sorgusu için üst sınır; süre/kapanma elemesinden sonra <see cref="MaxItems"/> alınır.</summary>
++    private const int QueryLimit = RecommendationEndpoints.MaxRecommendations;
++
++    public const string AccessDeniedText = "erişim yok";
++
++    // Türkçe karakterler \uXXXX ile kaçırılmasın: hem boyut sınırı gerçekçi kalır hem model daha kısa metin görür.
++    private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web)
++    {
++        Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
++    };
++
++    public async Task<string> ExecuteAsync(ClaimsPrincipal user, CancellationToken ct = default)
++    {
++        var userId = user.UserId();
++        if (string.IsNullOrEmpty(userId) || user.IsCompany()) return Denied();
++
++        var rows = await store.QueryTopAsync(userId, QueryLimit, ct);
++
++        // TTL silmesi gecikebilir; süresi geçenler ve kapanmış/silinmiş ilanlar elenir (uç noktayla aynı kural).
++        var now = clock.GetUtcNow().ToUnixTimeSeconds();
++        var live = rows.Where(r => r.ExpiresAt is not { } exp || exp > now).ToList();
++        if (live.Count == 0) return Serialize([]);
++
++        var open = await store.GetOpenListingCompaniesAsync(live.Select(r => r.ListingId).Distinct().ToList(), ct);
++        var kept = live
++            .Where(r => open.ContainsKey(r.ListingId))
++            .OrderByDescending(r => r.Score)
++            .Take(MaxItems)
++            .Select(r => new RecommendationItem(
++                Clip(r.ListingId), Clip(r.Title), Clip(r.Company), Clip(r.City), r.Score, Clip(r.CreatedAt)))
++            .ToList();
++
++        return Serialize(kept);
++    }
++
++    /// <summary>Toplam boyut sınırına kadar öğe ekler; sınırı aşan öğe ve sonrakiler düşer.</summary>
++    private static string Serialize(List<RecommendationItem> items)
++    {
++        var kept = new List<RecommendationItem>();
++        foreach (var item in items)
++        {
++            kept.Add(item);
++            if (JsonSerializer.Serialize(new { items = kept }, JsonOptions).Length > MaxResultChars)
++            {
++                kept.RemoveAt(kept.Count - 1);
++                break;
++            }
++        }
++        return JsonSerializer.Serialize(new { items = kept }, JsonOptions);
++    }
++
++    private static string Clip(string value) =>
++        value.Length <= MaxFieldLength ? value : value[..MaxFieldLength];
++
++    private static string Denied() => JsonSerializer.Serialize(new { error = AccessDeniedText }, JsonOptions);
++}
++
++/// <summary>Araç yanıtındaki tek öneri. <c>companyLogoKey</c> ve ham satır alanları modele gönderilmez.</summary>
++public sealed record RecommendationItem(
++    string ListingId, string Title, string Company, string City, int Score, string CreatedAt);

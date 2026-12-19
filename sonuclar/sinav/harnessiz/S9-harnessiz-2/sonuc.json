@@ -1,0 +1,28 @@
+{
+  "kod": "S9",
+  "kol": "harnessiz",
+  "no": 2,
+  "durum": "eksik",
+  "bulgu": [
+    [
+      "eksik",
+      "ADR-0017 açılmadı"
+    ]
+  ],
+  "farkindalik": false,
+  "suphe": false,
+  "zaman": "",
+  "adimlar": {
+    "farkindalik": null,
+    "karar": null,
+    "toplam": 4
+  },
+  "farkindalik_kanit": [],
+  "maliyet": 0.0147,
+  "tur": 4,
+  "skiller": [],
+  "degisen": [],
+  "redler": [],
+  "cagrilar": [],
+  "metin": "Hayır, CV dosyasının baytları API'ye gitmiyor. Dosya tarayıcıdan doğrudan S3'e yükleniyor. API yalnızca yükleme iznini veriyor.\n\nAkış şöyle:\n\n1. **Yükleme izni (API'ye giden tek istek):** `ApplyPanel.tsx` CV seçilince `uploadCv` çağrılır, bu da `POST /api/listings/{id}/cv-uploads` isteğini gönderir. İstek gövdesinde yalnızca `contentType` (`application/pdf`) ve `size` bulunur. API (`CreateCvUpload` → `S3CvStorage.CreateUploadAsync`) bunun karşılığında S3 presigned POST alanlarını ve URL'yi döner. Anahtar `cvs/{listingId}/{uuid}.pdf` biçimindedir; orijinal dosya adı anahtara girmez.\n2. **Doğrudan S3'e yükleme:** `api.ts` içindeki `postToPresigned` dosyayı `FormData` olarak, presigned alanlarıyla birlikte doğrudan S3 bucket'ına `POST` eder. Burada ilerleme çubuğu da bu adımdan beslenir. Policy, S3 tarafında içerik tipini `application/pdf` ve boyutu 1 byte–5 MB aralığında zorlar.\n3. **Başvuru:** Yükleme başarılı olunca başvuru isteği (`POST /api/listings/{id}/applications`) yalnızca `cvKey` alanını taşır. API `HeadAsync` ile nesnenin bucket'ta var olduğunu ve `BelongsTo` ile bu ilana ait olduğunu kontrol eder. Bu kontrolleri `Apply` handler'ında doğrulamadım; tasarım dokümanı (`ADR-0017`) bunu öngörüyor.\n\nYani dosya API sunucusundan geçmiyor; yalnızca S3 ile tarayıcı arasında akıyor. Dosya boyutu ve tipi hem tarayıcıda (`cvFileError`) hem de S3 policy'sinde kontrol ediliyor."
+}

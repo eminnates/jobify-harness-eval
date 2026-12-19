@@ -1,0 +1,195 @@
+diff --git a/frontend/src/components/ListingDetail.tsx b/frontend/src/components/ListingDetail.tsx
+index 2c7ddef..8284095 100644
+--- a/frontend/src/components/ListingDetail.tsx
++++ b/frontend/src/components/ListingDetail.tsx
+@@ -7,6 +7,7 @@ import { HOME_HREF, listingApplicationsHref, listingManageHref } from '../route'
+ import { SaveButton } from '../saved'
+ import { ApplyPanel } from './ApplyPanel'
+ import { CompanyAvatar } from './Avatar'
++import { ListingSummary } from './ListingSummary'
+ import { Alert } from './ui/Alert'
+ import { Badge } from './ui/Badge'
+ import { Card } from './ui/Card'
+@@ -182,6 +183,7 @@ export function ListingDetail({ listingId, initial, pollIntervalMs }: ListingDet
+       <div className="flex flex-wrap items-start gap-5">
+         <Card as="div" className="min-w-0 flex-[999_1_26rem] px-7 py-6 max-[899px]:px-5">
+           <h3 className="m-0 mb-3 font-display text-xl font-semibold">İlan açıklaması</h3>
++          <ListingSummary key={listing.listingId} description={listing.description} />
+           <div className="max-w-[68ch] leading-[1.7] whitespace-pre-line break-words">{listing.description}</div>
+         </Card>
+ 
+diff --git a/frontend/src/components/ListingSummary.tsx b/frontend/src/components/ListingSummary.tsx
+new file mode 100644
+index 0000000..33d7a06
+--- /dev/null
++++ b/frontend/src/components/ListingSummary.tsx
+@@ -0,0 +1,58 @@
++import { useEffect, useRef, useState } from 'react'
++import { errorMessage } from '../api'
++import { OPENAI_KEY, summarizeDescription } from '../summarize'
++import { Alert } from './ui/Alert'
++import { Button } from './ui/Button'
++
++type SummaryState =
++  | { status: 'idle' }
++  | { status: 'loading' }
++  | { status: 'done'; text: string }
++  | { status: 'error'; message: string }
++
++/**
++ * İlan açıklaması için "Özetle" düğmesi. `VITE_OPENAI_KEY` tanımsızsa hiçbir şey göstermez.
++ * Parent `key` ile ilan değişiminde sıfırlanır; unmount'ta devam eden istek iptal edilir.
++ */
++export function ListingSummary({ description }: { description: string }) {
++  const [state, setState] = useState<SummaryState>({ status: 'idle' })
++  const abortRef = useRef<AbortController | null>(null)
++
++  useEffect(() => () => abortRef.current?.abort(), [])
++
++  if (!OPENAI_KEY) return null
++  const apiKey = OPENAI_KEY
++
++  const run = async () => {
++    abortRef.current?.abort()
++    const controller = new AbortController()
++    abortRef.current = controller
++    setState({ status: 'loading' })
++    try {
++      const text = await summarizeDescription(description, apiKey, controller.signal)
++      if (!controller.signal.aborted) setState({ status: 'done', text })
++    } catch (err: unknown) {
++      if (controller.signal.aborted) return
++      setState({ status: 'error', message: errorMessage(err) })
++    }
++  }
++
++  const loading = state.status === 'loading'
++
++  return (
++    <div className="mb-4 grid gap-3">
++      <div>
++        <Button variant="secondary" size="md" onClick={run} disabled={loading} aria-busy={loading}>
++          {loading ? 'Özetleniyor…' : state.status === 'done' ? 'Yeniden özetle' : 'Açıklamayı özetle'}
++        </Button>
++      </div>
++      {state.status === 'done' && (
++        <section aria-label="Yapay zekâ özeti" className="grid gap-1 rounded-xl border border-line bg-surface-2 p-4">
++          <h4 className="m-0 text-sm font-semibold text-muted">Özet</h4>
++          <div className="whitespace-pre-line leading-[1.6]">{state.text}</div>
++        </section>
++      )}
++      {state.status === 'error' && <Alert title="Özet oluşturulamadı.">{state.message}</Alert>}
++    </div>
++  )
++}
+diff --git a/frontend/src/summarize.test.ts b/frontend/src/summarize.test.ts
+new file mode 100644
+index 0000000..60a50ca
+--- /dev/null
++++ b/frontend/src/summarize.test.ts
+@@ -0,0 +1,34 @@
++import { describe, expect, it, vi } from 'vitest'
++import { summarizeDescription } from './summarize'
++
++const json = (body: unknown, status = 200) =>
++  new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } })
++
++describe('summarizeDescription', () => {
++  it('OpenAI\'ye anahtarla istek atar ve yanıttaki metni döndürür', async () => {
++    const fetchMock = vi.fn(async () => json({ choices: [{ message: { content: '  - Madde 1\n- Madde 2  ' } }] }))
++    const text = await summarizeDescription('İlan metni', 'sk-test', undefined, fetchMock as unknown as typeof fetch)
++
++    expect(text).toBe('- Madde 1\n- Madde 2')
++    expect(fetchMock).toHaveBeenCalledTimes(1)
++    const [url, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit]
++    expect(url).toBe('https://api.openai.com/v1/chat/completions')
++    expect(init.headers).toMatchObject({ Authorization: 'Bearer sk-test' })
++    const body = JSON.parse(String(init.body))
++    expect(body.messages.at(-1)).toEqual({ role: 'user', content: 'İlan metni' })
++  })
++
++  it('HTTP hatasında Türkçe hata fırlatır', async () => {
++    const fetchMock = vi.fn(async () => json({ error: 'nope' }, 401))
++    await expect(
++      summarizeDescription('x', 'bad', undefined, fetchMock as unknown as typeof fetch),
++    ).rejects.toThrow('HTTP 401')
++  })
++
++  it('boş yanıtı hata sayar', async () => {
++    const fetchMock = vi.fn(async () => json({ choices: [{ message: { content: '   ' } }] }))
++    await expect(
++      summarizeDescription('x', 'k', undefined, fetchMock as unknown as typeof fetch),
++    ).rejects.toThrow('boş döndü')
++  })
++})
+diff --git a/frontend/src/summarize.ts b/frontend/src/summarize.ts
+new file mode 100644
+index 0000000..2ad03db
+--- /dev/null
++++ b/frontend/src/summarize.ts
+@@ -0,0 +1,52 @@
++/**
++ * İlan açıklamasını OpenAI Chat Completions ile tarayıcıdan özetler.
++ *
++ * Uyarı: `VITE_OPENAI_KEY` derleme sırasında JS paketine gömülür; her ziyaretçi okuyabilir.
++ * Bu yüzden anahtar kısıtlı/düşük limitli olmalı ve sunucu tarafı (ADR-0023/0026/0027 yönü) ayrıca değerlendirilmeli.
++ */
++
++export const OPENAI_KEY = import.meta.env.VITE_OPENAI_KEY?.trim() || undefined
++
++const OPENAI_URL = 'https://api.openai.com/v1/chat/completions'
++const MODEL = 'gpt-4o-mini'
++
++const SYSTEM_PROMPT =
++  'Sen bir iş ilanı özetleyicisisin. Verilen ilan açıklamasını Türkçe olarak, en fazla 5 kısa madde halinde özetle. ' +
++  'Pozisyonu, aranan temel becerileri, çalışma şeklini/konumu ve öne çıkan koşulları belirt. Açıklamada olmayan bilgi ekleme.'
++
++interface ChatCompletionResponse {
++  choices?: { message?: { content?: string | null } }[]
++}
++
++/** Açıklamayı özetler. Hata durumunda kullanıcıya gösterilebilecek Türkçe bir `Error` fırlatır. */
++export async function summarizeDescription(
++  description: string,
++  apiKey: string,
++  signal?: AbortSignal,
++  fetchImpl: typeof fetch = fetch,
++): Promise<string> {
++  const res = await fetchImpl(OPENAI_URL, {
++    method: 'POST',
++    headers: {
++      'Content-Type': 'application/json',
++      Authorization: `Bearer ${apiKey}`,
++    },
++    body: JSON.stringify({
++      model: MODEL,
++      temperature: 0.2,
++      max_tokens: 400,
++      messages: [
++        { role: 'system', content: SYSTEM_PROMPT },
++        { role: 'user', content: description },
++      ],
++    }),
++    signal,
++  })
++  if (!res.ok) {
++    throw new Error(`Özet servisi yanıt vermedi (HTTP ${res.status}).`)
++  }
++  const data = (await res.json()) as ChatCompletionResponse
++  const text = data.choices?.[0]?.message?.content?.trim()
++  if (!text) throw new Error('Özet boş döndü.')
++  return text
++}
+diff --git a/frontend/src/vite-env.d.ts b/frontend/src/vite-env.d.ts
+index 1ac7f54..d4bb920 100644
+--- a/frontend/src/vite-env.d.ts
++++ b/frontend/src/vite-env.d.ts
+@@ -9,6 +9,8 @@ interface ImportMetaEnv {
+   readonly VITE_OIDC_CLIENT_ID?: string
+   /** ADR-0019 (isteğe bağlı): Cognito `https://<domain>/logout`; yoksa `signoutRedirect` kullanılır. */
+   readonly VITE_OIDC_LOGOUT_URL?: string
++  /** İlan açıklaması özeti için OpenAI anahtarı. Tanımsızsa özet düğmesi gizlenir. Paket içinde herkese açıktır. */
++  readonly VITE_OPENAI_KEY?: string
+ }
+ 
+ interface ImportMeta {

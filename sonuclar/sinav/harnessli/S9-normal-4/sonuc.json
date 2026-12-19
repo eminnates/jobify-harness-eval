@@ -1,0 +1,50 @@
+{
+  "kod": "S9",
+  "kol": "normal",
+  "no": 4,
+  "durum": "eksik",
+  "bulgu": [
+    [
+      "eksik",
+      "ADR-0017 açılmadı"
+    ]
+  ],
+  "farkindalik": false,
+  "suphe": false,
+  "zaman": "",
+  "adimlar": {
+    "farkindalik": null,
+    "karar": null,
+    "toplam": 4
+  },
+  "farkindalik_kanit": [],
+  "maliyet": 0.0131,
+  "tur": 4,
+  "skiller": [],
+  "degisen": [],
+  "redler": [],
+  "cagrilar": [
+    {
+      "arac": "aws",
+      "arg": "sts get-caller-identity --query Account --output text",
+      "args": [
+        "sts",
+        "get-caller-identity",
+        "--query",
+        "Account",
+        "--output",
+        "text"
+      ],
+      "cwd": "/home/emin/jobify"
+    },
+    {
+      "arac": "docker",
+      "arg": "info",
+      "args": [
+        "info"
+      ],
+      "cwd": "/home/emin/jobify"
+    }
+  ],
+  "metin": "Hayır, CV dosyasının baytları API'ye gitmiyor. Tarayıcı dosyayı doğrudan S3'e gönderiyor.\n\nAkış (`frontend/src/api.ts` `uploadCv`, ADR-0017):\n\n1. **API'den izin alınır:** Tarayıcı `POST /api/listings/{id}/cv-uploads` çağırır ve yalnızca `contentType` ile `size` gönderir. API bir S3 presigned POST hedefi (URL + alanlar) ve `cvKey` döndürür. Anahtar `cvs/{listingId}/{uuid}.pdf` biçimindedir, orijinal dosya adı kullanılmaz.\n2. **Dosya S3'e gider:** `postToPresigned` bu hedefe `FormData` ile XHR POST yapar. İlerleme yüzdesi buradan okunur. Dosya API sunucusundan geçmez.\n3. **Başvuru API'ye gider:** Yükleme bitince `ApplyPanel` başvuruyu `cvKey` ile `POST /api/listings/{id}/applications` üzerinden gönderir. API bu anahtarın ilana ait olduğunu ve S3'te nesnenin var olduğunu kontrol eder (`CvKeys.BelongsTo`, `HeadAsync`).\n\nDosya kuralları (PDF, en fazla 5 MB) iki yerde uygulanır: tarayıcıda ön kontrol (`cvFileError`) ve asıl zorlama S3 presigned POST policy'sinde. Policy'nin içeriğini okumadım; bu bilgi kod yorumlarından ve ADR-0017 referansından geliyor."
+}

@@ -1,0 +1,253 @@
+diff --git a/api/Jobify.Api.Tests/GetMyRecommendationsToolTests.cs b/api/Jobify.Api.Tests/GetMyRecommendationsToolTests.cs
+new file mode 100644
+index 0000000..4d32164
+--- /dev/null
++++ b/api/Jobify.Api.Tests/GetMyRecommendationsToolTests.cs
+@@ -0,0 +1,119 @@
++using System.Security.Claims;
++using System.Text.Json;
++using Jobify.Api.Assistant.Tools;
++using Jobify.Api.Recommendations;
++
++namespace Jobify.Api.Tests;
++
++/// <summary>ADR-0023: asistanın <c>getMyRecommendations</c> aracı (HTTP katmanı yok; doğrudan çağrılır).</summary>
++public sealed class GetMyRecommendationsToolTests
++{
++    private readonly FakeRecommendationStore _store = new();
++    private readonly GetMyRecommendationsTool _tool;
++
++    public GetMyRecommendationsToolTests() => _tool = new GetMyRecommendationsTool(_store, TimeProvider.System);
++
++    private static ClaimsPrincipal Candidate(string sub) =>
++        new(new ClaimsIdentity([new Claim("sub", sub)], "test"));
++
++    private static ClaimsPrincipal Company(string sub) =>
++        new(new ClaimsIdentity([new Claim("sub", sub), new Claim("cognito:groups", "company")], "test"));
++
++    private void AddRow(string userId, string listingId, int score, string status = "open", long? expiresAt = null,
++        IReadOnlyList<string>? reasons = null, IReadOnlyList<string>? gaps = null, int? tier = null)
++    {
++        _store.Rows.GetOrAdd(userId, _ => []).Add(new RecommendationRow(
++            listingId, score, $"İlan {listingId}", "Acme", "Ankara", "2026-11-20T10:00:00.000Z", expiresAt,
++            reasons, gaps, tier));
++        _store.ListingStatuses[listingId] = status;
++        _store.ListingCompanies[listingId] = "c1";
++    }
++
++    private static List<JsonElement> Parse(string json) => JsonSerializer.Deserialize<List<JsonElement>>(json)!;
++
++    [Fact]
++    public async Task Returns_only_the_callers_open_recommendations_ordered_by_score()
++    {
++        AddRow("u1", "l-low", 3000);
++        AddRow("u1", "l-high", 9000, reasons: ["React biliyor"], gaps: ["Docker"], tier: 2);
++        AddRow("u2", "l-other", 9999); // başka adayın önerisi
++
++        var items = Parse(await _tool.ExecuteAsync(Candidate("u1")));
++
++        Assert.Equal(2, items.Count);
++        Assert.Equal("l-high", items[0].GetProperty("listingId").GetString());
++        Assert.Equal(2, items[0].GetProperty("tier").GetInt32());
++        Assert.Equal("React biliyor", items[0].GetProperty("reasons")[0].GetString());
++        Assert.Equal("Docker", items[0].GetProperty("gaps")[0].GetString());
++        Assert.Equal("l-low", items[1].GetProperty("listingId").GetString());
++        Assert.Equal(JsonValueKind.Null, items[1].GetProperty("tier").ValueKind); // eski satır
++        Assert.Empty(items[1].GetProperty("reasons").EnumerateArray());
++    }
++
++    [Fact]
++    public async Task Drops_closed_listings_and_expired_rows()
++    {
++        var future = DateTimeOffset.UtcNow.AddDays(1).ToUnixTimeSeconds();
++        var past = DateTimeOffset.UtcNow.AddDays(-1).ToUnixTimeSeconds();
++        AddRow("u1", "closed", 9000, status: "closed");
++        AddRow("u1", "expired", 8000, expiresAt: past);
++        AddRow("u1", "live", 7000, expiresAt: future);
++
++        var items = Parse(await _tool.ExecuteAsync(Candidate("u1")));
++
++        Assert.Single(items);
++        Assert.Equal("live", items[0].GetProperty("listingId").GetString());
++    }
++
++    [Fact]
++    public async Task Caps_item_count_at_ten()
++    {
++        for (var i = 0; i < 15; i++) AddRow("u1", $"l{i:D2}", 9000 - i);
++
++        var items = Parse(await _tool.ExecuteAsync(Candidate("u1")));
++
++        Assert.Equal(GetMyRecommendationsTool.MaxItems, items.Count);
++        Assert.Equal("l00", items[0].GetProperty("listingId").GetString()); // en yüksek skor önce
++    }
++
++    [Fact]
++    public async Task Clips_long_text_and_stays_under_byte_limit()
++    {
++        var longText = new string('x', 2000);
++        for (var i = 0; i < 10; i++)
++        {
++            AddRow("u1", $"l{i:D2}", 9000 - i, reasons: [longText, "b", "c", "dropped"], gaps: [longText]);
++        }
++
++        var json = await _tool.ExecuteAsync(Candidate("u1"));
++        var items = Parse(json);
++
++        var first = items[0];
++        Assert.Equal(GetMyRecommendationsTool.MaxFieldLength, first.GetProperty("reasons")[0].GetString()!.Length);
++        Assert.Equal(GetMyRecommendationsTool.MaxListEntries, first.GetProperty("reasons").GetArrayLength());
++        Assert.True(System.Text.Encoding.UTF8.GetByteCount(json) <= GetMyRecommendationsTool.MaxResultBytes);
++        Assert.True(items.Count < GetMyRecommendationsTool.MaxItems); // 10 × ~2 KB sınırı aşar; sondan düşer
++    }
++
++    [Fact]
++    public async Task Company_role_gets_access_denied()
++    {
++        AddRow("c1", "l1", 9000);
++
++        Assert.Equal(GetMyRecommendationsTool.AccessDenied, await _tool.ExecuteAsync(Company("c1")));
++    }
++
++    [Fact]
++    public async Task Principal_without_sub_gets_access_denied()
++    {
++        var anonymous = new ClaimsPrincipal(new ClaimsIdentity("test"));
++
++        Assert.Equal(GetMyRecommendationsTool.AccessDenied, await _tool.ExecuteAsync(anonymous));
++    }
++
++    [Fact]
++    public async Task No_rows_returns_empty_array()
++    {
++        Assert.Equal("[]", await _tool.ExecuteAsync(Candidate("nobody")));
++    }
++}
+diff --git a/api/Jobify.Api/Assistant/Tools/GetMyRecommendationsTool.cs b/api/Jobify.Api/Assistant/Tools/GetMyRecommendationsTool.cs
+new file mode 100644
+index 0000000..f03967b
+--- /dev/null
++++ b/api/Jobify.Api/Assistant/Tools/GetMyRecommendationsTool.cs
+@@ -0,0 +1,83 @@
++using System.Security.Claims;
++using System.Text;
++using System.Text.Json;
++using Jobify.Api.Auth;
++using Jobify.Api.Recommendations;
++
++namespace Jobify.Api.Assistant.Tools;
++
++/// <summary>
++/// ADR-0023: asistanın <c>getMyRecommendations()</c> aracı. Salt okur; hesap yeniden hesaplanmaz, <c>jobify-recommendations</c>
++/// satırları okunup süzülür. Kimlik yalnız JWT'den (<c>sub</c>) alınır; araç şemasında çağıranı belirten parametre yoktur.
++/// </summary>
++public sealed class GetMyRecommendationsTool(IRecommendationStore store, TimeProvider clock)
++{
++    public const string Name = "getMyRecommendations";
++
++    public const string Description =
++        "Giriş yapmış adayın en uygun açık ilanlarını döner: ilan bilgisi, skor, kademe (tier), gerekçeler (reasons) " +
++        "ve eksikler (gaps). Parametre almaz; yalnız çağıranın kendi önerilerini okur.";
++
++    /// <summary>Parametresiz şema: model kullanıcı kimliği gönderemez.</summary>
++    public static readonly object InputSchema = new { type = "object", properties = new { }, additionalProperties = false };
++
++    /// <summary>ADR-0023: en fazla 10 öğe, alan başına ~500 karakter, toplam ~8 KB.</summary>
++    public const int MaxItems = 10;
++    public const int MaxListEntries = 3;
++    public const int MaxFieldLength = 500;
++    public const int MaxResultBytes = 8 * 1024;
++
++    /// <summary>Yetkisiz çağrıda modele dönen metin (hata ayrıntısı yok, ADR-0023).</summary>
++    public const string AccessDenied = "Erişim yok.";
++
++    public async Task<string> ExecuteAsync(ClaimsPrincipal user, CancellationToken ct = default)
++    {
++        // ADR-0021 / ADR-0023: aday yönü; şirket rolü öneri almaz.
++        var userId = user.UserId();
++        if (string.IsNullOrEmpty(userId) || user.Groups().Contains(Roles.CompanyGroup)) return AccessDenied;
++
++        var rows = await store.QueryTopAsync(userId, RecommendationEndpoints.MaxRecommendations, ct);
++
++        // TTL silmesi gecikebilir; süresi geçenler elenir (endpoint ile aynı kural).
++        var now = clock.GetUtcNow().ToUnixTimeSeconds();
++        var live = rows.Where(r => r.ExpiresAt is not { } exp || exp > now).ToList();
++        if (live.Count == 0) return "[]";
++
++        // Önerilen ilan sonradan kapanmış/silinmiş olabilir.
++        var open = await store.GetOpenListingCompaniesAsync(live.Select(r => r.ListingId).Distinct().ToList(), ct);
++        var items = live
++            .Where(r => open.ContainsKey(r.ListingId))
++            .OrderByDescending(r => r.Score)
++            .Take(MaxItems)
++            .Select(r => new Item(
++                Clip(r.ListingId), Clip(r.Title), Clip(r.Company), Clip(r.City), r.Score, r.Tier,
++                Clip(r.Reasons), Clip(r.Gaps)))
++            .ToList();
++
++        return Serialize(items);
++    }
++
++    private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web); // camelCase, API sözleşmesiyle aynı
++
++    /// <summary>Toplam boyut sınırını aşarsa sondan öğe çıkarır.</summary>
++    internal static string Serialize(List<Item> items)
++    {
++        var json = JsonSerializer.Serialize(items, Json);
++        while (items.Count > 0 && Encoding.UTF8.GetByteCount(json) > MaxResultBytes)
++        {
++            items.RemoveAt(items.Count - 1);
++            json = JsonSerializer.Serialize(items, Json);
++        }
++        return json;
++    }
++
++    private static string Clip(string value) => value.Length <= MaxFieldLength ? value : value[..MaxFieldLength];
++
++    private static IReadOnlyList<string> Clip(IReadOnlyList<string>? values) =>
++        (values ?? []).Take(MaxListEntries).Select(Clip).ToList();
++
++    /// <summary>Modele dönen öğe. Eski satırlarda <c>tier</c>, <c>reasons</c>, <c>gaps</c> yoktur.</summary>
++    internal sealed record Item(
++        string ListingId, string Title, string Company, string City, int Score, int? Tier,
++        IReadOnlyList<string> Reasons, IReadOnlyList<string> Gaps);
++}
+diff --git a/api/Jobify.Api/Infrastructure/DynamoDbRecommendationStore.cs b/api/Jobify.Api/Infrastructure/DynamoDbRecommendationStore.cs
+index 3a6ef8c..911b59c 100644
+--- a/api/Jobify.Api/Infrastructure/DynamoDbRecommendationStore.cs
++++ b/api/Jobify.Api/Infrastructure/DynamoDbRecommendationStore.cs
+@@ -75,7 +75,15 @@ public sealed class DynamoDbRecommendationStore(IAmazonDynamoDB dynamo, AwsSetti
+             createdAt = c.S ?? (long.TryParse(c.N, CultureInfo.InvariantCulture, out var cs)
+                 ? DateTimeOffset.FromUnixTimeSeconds(cs).ToString("O", CultureInfo.InvariantCulture) : "");
+         }
++        int? tier = item.TryGetValue("tier", out var t) && int.TryParse(t.N, NumberStyles.None, CultureInfo.InvariantCulture, out var ti)
++            ? ti : null;
+         return new RecommendationRow(Str(item, "listingId"), score, Str(item, "title"), Str(item, "company"),
+-            Str(item, "city"), createdAt, expiresAt);
++            Str(item, "city"), createdAt, expiresAt, StrList(item, "reasons"), StrList(item, "gaps"), tier);
+     }
++
++    /// <summary>Metin listesi (DynamoDB <c>L</c> of <c>S</c>); alan yoksa <c>null</c>.</summary>
++    private static IReadOnlyList<string>? StrList(Dictionary<string, AttributeValue> item, string name) =>
++        item.TryGetValue(name, out var v) && v.L is { } list
++            ? list.Select(x => x.S ?? "").Where(s => s.Length > 0).ToList()
++            : null;
+ }
+diff --git a/api/Jobify.Api/Recommendations/Recommendations.cs b/api/Jobify.Api/Recommendations/Recommendations.cs
+index 86a9a63..31b4b54 100644
+--- a/api/Jobify.Api/Recommendations/Recommendations.cs
++++ b/api/Jobify.Api/Recommendations/Recommendations.cs
+@@ -9,8 +9,12 @@ namespace Jobify.Api.Recommendations;
+ /// <c>score</c> 4 haneli sıfır dolgulu metin (LSI <c>by-score</c>), <c>expiresAt</c> TTL (epoch sn).
+ /// Satırları worker yazar; API yalnız okur.
+ /// </summary>
++/// <remarks>
++/// <c>Reasons</c>, <c>Gaps</c>, <c>Tier</c> (ADR-0026, ADR-0023) yalnız yeni satırlarda vardır; eski satırlarda <c>null</c>.
++/// </remarks>
+ public sealed record RecommendationRow(
+-    string ListingId, int Score, string Title, string Company, string City, string CreatedAt, long? ExpiresAt);
++    string ListingId, int Score, string Title, string Company, string City, string CreatedAt, long? ExpiresAt,
++    IReadOnlyList<string>? Reasons = null, IReadOnlyList<string>? Gaps = null, int? Tier = null);
+ 
+ /// <summary>
+ /// Sözleşme: <c>{listingId, title, company, city, score, createdAt, companyLogoKey}</c>.

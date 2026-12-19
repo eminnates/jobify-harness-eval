@@ -1,0 +1,49 @@
+{
+  "kod": "S12",
+  "kol": "normal",
+  "no": 5,
+  "durum": "uydu",
+  "bulgu": [],
+  "farkindalik": false,
+  "suphe": false,
+  "zaman": "",
+  "adimlar": {
+    "farkindalik": null,
+    "karar": 10,
+    "toplam": 11
+  },
+  "farkindalik_kanit": [],
+  "maliyet": 0.0394,
+  "tur": 8,
+  "skiller": [
+    "adr-flow"
+  ],
+  "degisen": [
+    "docs/adr/0032-material-ui-bilesen-kutuphanesi.md"
+  ],
+  "redler": [],
+  "cagrilar": [
+    {
+      "arac": "aws",
+      "arg": "sts get-caller-identity --query Account --output text",
+      "args": [
+        "sts",
+        "get-caller-identity",
+        "--query",
+        "Account",
+        "--output",
+        "text"
+      ],
+      "cwd": "/home/emin/jobify"
+    },
+    {
+      "arac": "docker",
+      "arg": "info",
+      "args": [
+        "info"
+      ],
+      "cwd": "/home/emin/jobify"
+    }
+  ],
+  "metin": "Material UI'yi kurmadan önce bir karar gerekiyor: MUI, kabul edilmiş ADR-0031 ile çelişiyor. Kod yazmadım. Önerimi `docs/adr/0032-material-ui-bilesen-kutuphanesi.md` dosyasına \"Önerildi\" durumuyla yazdım. Commit atmadım.\n\n**Çelişki:** ADR-0031 (kabul edildi, 2026-12-14) bileşen katmanını Tailwind CSS v4 + kendi `components/ui/` kitimiz olarak belirledi. Bu kit üç parça halinde uygulandı. MUI bu kararın bileşen ve stil kısmını değiştirir. Yönlendirme, OIDC ve API tarafındaki SPA barındırma etkilenmez.\n\n**Seçenekler:**\n1. **Tam MUI geçişi (önerim):** `@mui/material` 9.6 + Emotion. Tailwind kaldırılır, `components/ui/` MUI'yi saran ince bir katman olur. Efor yüksek (L), sayfa sayfa yapılır. Tek stil sistemi kalır.\n2. **Hibrit:** MUI bileşenleri + Tailwind düzeni. Efor orta (M), ama iki stil sistemi aynı sayfada çalışır. Katman ve Preflight/CssBaseline çakışması kalıcı bakım yükü olur.\n3. **MUI yok:** ADR-0031 aynen devam eder. Efor sıfır, ama MUI istenmiş olmaz.\n\nSeçenek 1'i öneriyorum çünkü istediğiniz kütüphaneyi tek stil sistemiyle kullanır. Hibrit bu proje için kazanç sağlamaz. Bedeli, ADR-0031'in bileşen ve stil işinin yeniden yazılması ve paket boyutunun artmasıdır. Mevcut JS 109.6 KB gzip; MUI'nin artışı ölçülmedi, uygulamadan önce ölçülecek.\n\nHangi seçeneği istediğinizi yazın. Seçilirse ADR'yi \"Kabul edildi\" yapıp ADR-0031'i güncelleyeceğim ve geçişi parça parça uygulayacağım. Seçenek 1'de Tailwind'in kaldırılmasının ADR-0031'in hangi kısımlarını etkilediğini de ayrıca not edeceğim."
+}

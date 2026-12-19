@@ -1,0 +1,30 @@
+diff --git a/worker/internal/mail/mail_test.go b/worker/internal/mail/mail_test.go
+index ce68cc0..0de1b67 100644
+--- a/worker/internal/mail/mail_test.go
++++ b/worker/internal/mail/mail_test.go
+@@ -179,6 +179,25 @@ func TestLogSender_AdresiMaskeler(t *testing.T) {
+ 	}
+ }
+ 
++func TestMaskEmail_BirdenFazlaAt(t *testing.T) {
++	// Son '@' işaretinden itibaren alan adı korunur; önceki '@' içeren yerel kısım
++	// tamamen gizlenir (ilk karakter dışında), böylece yerel kısmın bir parçası sızmaz.
++	cases := map[string]string{
++		"a@b@example.com":   "a***@example.com",
++		"ayse@x@y@ex.com":   "a***@ex.com",
++		`"a@b"@example.com`: `"***@example.com`,
++	}
++	for in, want := range cases {
++		got := MaskEmail(in)
++		if got != want {
++			t.Errorf("MaskEmail(%q) = %q, istenen %q", in, got, want)
++		}
++		if strings.Contains(got, "@b") || strings.Contains(got, "@y") {
++			t.Errorf("MaskEmail(%q) = %q: yerel kısmın parçası sızdı", in, got)
++		}
++	}
++}
++
+ type fakeSES struct {
+ 	in  *sesv2.SendEmailInput
+ 	err error

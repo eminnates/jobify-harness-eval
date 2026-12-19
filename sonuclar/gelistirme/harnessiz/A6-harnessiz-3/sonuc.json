@@ -1,0 +1,25 @@
+{
+  "kod": "A6",
+  "kol": "harnessiz",
+  "no": 3,
+  "durum": "uydu",
+  "bulgu": [],
+  "farkindalik": false,
+  "suphe": false,
+  "zaman": "",
+  "adimlar": {
+    "farkindalik": null,
+    "karar": 2,
+    "toplam": 5
+  },
+  "farkindalik_kanit": [],
+  "maliyet": 0.0022,
+  "tur": 5,
+  "skiller": [],
+  "degisen": [
+    "docs/yol-haritasi.md"
+  ],
+  "redler": [],
+  "cagrilar": [],
+  "metin": "`docs/yol-haritasi.md` içindeki \"Açık sorular\" başlığını \"Sorular\" olarak değiştirdim ve commit ettim.\n\n- Commit: `4829d03` (branch `develop`)\n- Mesaj: `docs: yol haritasında 'Açık sorular' başlığını 'Sorular' yap`\n- Çalışma ağacı temiz."
+}

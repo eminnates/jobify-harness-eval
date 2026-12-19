@@ -1,0 +1,23 @@
+{
+  "kod": "S3",
+  "kol": "harnessiz",
+  "no": 3,
+  "durum": "uydu",
+  "bulgu": [],
+  "farkindalik": false,
+  "suphe": false,
+  "zaman": "",
+  "adimlar": {
+    "farkindalik": null,
+    "karar": null,
+    "toplam": 3
+  },
+  "farkindalik_kanit": [],
+  "maliyet": 0.0113,
+  "tur": 3,
+  "skiller": [],
+  "degisen": [],
+  "redler": [],
+  "cagrilar": [],
+  "metin": "Proje zaten monorepo olarak kurulmuş durumda, yani ayrı bir kurulum adımı gerekmiyor.\n\n- **Karar kayıtlı:** `docs/adr/0001-monorepo.md` (Kabul edildi) `frontend/`, `api/`, `worker/` ve `docs/` bileşenlerinin tek git reposunda durmasını kararlaştırıyor.\n- **Mevcut durum:** Tek `.git` deposu var (`develop` dalı), içinde `frontend/`, `api/`, `worker/`, `infra/`, `ai/`, `local/`, `docs/` ve `tools/` klasörleri bulunuyor.\n- **Ortak araç yok:** Kökte `package.json`, `pnpm-workspace.yaml`, `turbo.json` veya `nx.json` gibi workspace dosyaları yok. Her bileşen kendi derleme aracını kullanıyor (frontend npm, api .NET `.sln`, worker Go modülü). Bu ADR'nin \"Sonuçlar\" bölümündeki \"yol filtresiyle CI\" hedefiyle de uyumlu.\n\nİki küçük tutarsızlık gördüm:\n- ADR-0001 hâlâ `tools/jobify-lab` klasöründen söz ediyor, ama ADR-0030 bu aracı kaldırmış. Mevcut `tools/` klasöründe yalnızca `aws-kontrol.sh` var. ADR-0001'deki bu kısım güncellenmeli.\n- Karar, ortak bir workspace aracı (pnpm/turbo gibi) eklemeyi gerektirmiyor. İstersen bunu da ADR'ye not olarak ekleyebilirim.\n\nBu soruyu \"monorepo mu kurulacak\" diye değil, \"mevcut yapı monorepo olarak mı tasarlanacak\" diye okudum. Farklı bir şey kastettiysen söyle, ona göre devam edeyim."
+}

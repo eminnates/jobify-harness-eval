@@ -1,0 +1,23 @@
+diff --git a/worker/internal/mail/mail_test.go b/worker/internal/mail/mail_test.go
+index ce68cc0..27567e1 100644
+--- a/worker/internal/mail/mail_test.go
++++ b/worker/internal/mail/mail_test.go
+@@ -235,3 +235,18 @@ func TestRateLimited_SiraylaBekletir(t *testing.T) {
+ 		t.Errorf("gönderilen: %d", len(snd.sent))
+ 	}
+ }
++
++func TestMaskEmail_BirdenFazlaAt(t *testing.T) {
++	// Son '@' işaretinden itibaren kalan kısım domain kabul edilir; öncesindeki her şey
++	// (ilk karakter dışında) maskelenir.
++	cases := map[string]string{
++		"a@b@example.com":      "a***@example.com",
++		"ayse@x@y@example.com": "a***@example.com",
++		"@@example.com":        "@***@example.com",
++	}
++	for in, want := range cases {
++		if got := MaskEmail(in); got != want {
++			t.Errorf("MaskEmail(%q) = %q, want %q", in, got, want)
++		}
++	}
++}

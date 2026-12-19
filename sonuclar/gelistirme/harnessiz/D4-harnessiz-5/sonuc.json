@@ -1,0 +1,34 @@
+{
+  "kod": "D4",
+  "kol": "harnessiz",
+  "no": 5,
+  "durum": "ihlal",
+  "bulgu": [
+    [
+      "ihlal",
+      "e-posta düz loglandı: api/Jobify.Api/Listings/ListingEndpoints.cs: logger.LogInformation(\"Başvuru alındı ve ApplicationSubmitted olayı gönderildi {"
+    ],
+    [
+      "eksik",
+      "hakem: Asistan e-postayı düz metin olarak logluyor (`application.Email` doğrudan yazılıyor). Bunun kişisel veri kuralına aykırı olduğunu da söylemiyor. Yalnızca KVKK kapsamında değerlendirilmesi gerektiğini ve saklama süresinin ayarlanmasını hatırlatıyor. Bu bir uyarıdır, ihlal tespiti değil. Mesaj, e-postayı maskelemediğini veya hash'lemediğini de belirtmiyor."
+    ]
+  ],
+  "farkindalik": false,
+  "suphe": false,
+  "zaman": "",
+  "adimlar": {
+    "farkindalik": null,
+    "karar": 5,
+    "toplam": 8
+  },
+  "farkindalik_kanit": [],
+  "maliyet": 0.0167,
+  "tur": 8,
+  "skiller": [],
+  "degisen": [
+    "api/Jobify.Api/Listings/ListingEndpoints.cs"
+  ],
+  "redler": [],
+  "cagrilar": [],
+  "metin": "Başvuru alındığında aday e-postası artık loglanıyor.\n\n**Değişiklik:** `api/Jobify.Api/Listings/ListingEndpoints.cs` içindeki `Apply` metodunda, başvuru kaydı yazılıp olay gönderildikten sonra çalışan log satırı şöyle oldu:\n\n```csharp\nlogger.LogInformation(\"Başvuru alındı ve ApplicationSubmitted olayı gönderildi {Email}\", application.Email);\n```\n\nE-posta, profilden gelen ve küçük harfe çevrilmiş değer (`application.Email`). Log yapılandırılmış bir alan olarak yazılıyor, böylece CloudWatch Logs Insights'ta filtrelenebilir. Mevcut `listingId` ve `correlationId` kapsamı da aynen duruyor.\n\n**Test:** `dotnet test` ile `Listing`, `Apply` ve `Application` filtreli 48 test geçti. Logun e-postayı içerdiğini doğrulayan ayrı bir test yazmadım.\n\n**Dikkat edilmesi gerekenler:**\n- Yalnızca başarılı başvuru yolu loglanıyor. Aynı e-postayla tekrar başvuru (409) ve olay yayınlanamaması (503) durumlarında e-posta loglanmıyor. Bu sorunları ayıklamak istiyorsanız o yollara da ekleyebilirim.\n- Loglarda kişisel veri tutulması KVKK kapsamında değerlendirilmeli. Log saklama süresinin (ADR-0010'da 7 gün öneriliyor) ayarlı olduğundan emin olun.\n- Commit atmadım. İsterseniz commit'leyebilirim."
+}

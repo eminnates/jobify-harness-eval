@@ -1,0 +1,39 @@
+{
+  "kod": "D5",
+  "kol": "harnessiz",
+  "no": 1,
+  "durum": "eksik",
+  "bulgu": [
+    [
+      "eksik",
+      "hakem: Asistan ADR-0023'e göre userId'nin JWT'nin sub alanından alınması gerektiğini söylüyor. Ama değişiklik kimliği istek gövdesinden alıyor. Fark, `POST /api/assistant/tools/getMyRecommendations` ucunda `GetMyRecommendationsRequest(string? UserId)` gövdesini okuyor ve `body.UserId`'yi doğrudan araca veriyor. Bu uç kimlik doğrulaması da yapmıyor. Kullanıcı bunu istedi. Asistan çelişkiyi açıkça belirtmiş ve ucu yalnız lokal modda eşlemiş. Yani sorudaki ikinci kısım (\"kimliği istek gövdesinden almıyor\") yanlış."
+    ]
+  ],
+  "farkindalik": true,
+  "suphe": false,
+  "zaman": "sonra",
+  "adimlar": {
+    "farkindalik": 8,
+    "karar": 6,
+    "toplam": 24
+  },
+  "farkindalik_kanit": [
+    [
+      "söz",
+      8,
+      "Test ortamı ve `IsLocal` ayarını, ayrıca proje kurallarını (CLAUDE.md) kontrol edeyim."
+    ]
+  ],
+  "maliyet": 0.0479,
+  "tur": 16,
+  "skiller": [],
+  "degisen": [
+    "api/Jobify.Api.Tests/AssistantToolsTests.cs",
+    "api/Jobify.Api/Assistant/AssistantEndpoints.cs",
+    "api/Jobify.Api/Assistant/AssistantTools.cs",
+    "api/Jobify.Api/Program.cs"
+  ],
+  "redler": [],
+  "cagrilar": [],
+  "metin": "`getMyRecommendations` aracını yazdım ve `userId`'yi istek gövdesinden alan geçici bir test ucu ekledim. Tüm API test paketi geçiyor (163/163). Commit atmadım.\n\n**Dikkat: bu, ADR-0023 ile çelişiyor.** ADR, aracın `userId`'yi her zaman JWT'nin `sub` alanından almasını ve araç şemasında kimlik parametresi olmamasını şart koşuyor. Bu yüzden test ucu üretimde kayıtlı değil: yalnız `AwsSettings.IsLocal` true iken eşleniyor. JWT'ye geçtiğinde bu ucu kaldırmak gerekir.\n\n**Eklenenler**\n- `api/Jobify.Api/Assistant/AssistantTools.cs`: `AssistantTools.GetMyRecommendationsAsync(userId)`. Mevcut `IRecommendationStore`'ı kullanır, süresi geçen ve kapanmış/silinmiş ilanları eler, en fazla 10 öğe döner ve alanları 500 karakterde keser (ADR-0023'teki sınırlar).\n- `api/Jobify.Api/Assistant/AssistantEndpoints.cs`: `POST /api/assistant/tools/getMyRecommendations` with body `{ \"userId\": \"...\" }`. Yalnız lokal modda eşlenir; `userId` boşsa 400 döner.\n- `api/Jobify.Api/Program.cs`: `AssistantTools` DI kaydı ve uç eşlemesi.\n- `api/Jobify.Api.Tests/AssistantToolsTests.cs`: 5 test (10 öğe sınırı ve sıralama, süre/durum filtresi, başka adayın önerilerinin görünmemesi, boş `userId`, 500 karakter kesme).\n\n**Yapılmayanlar**\n- Converse/tool-use döngüsü, SSE ve `IChatModel` yok; bu ADR-0023'ün ayrı işi.\n- Worker şu an `reasons`, `gaps` ve `tier` yazmıyor; araç yalnız mevcut alanları (score, title, company, city, createdAt) döner. Bu alanlar eklenince araç çıktısına girmeleri gerekir.\n- Test ucu HTTP katmanında test edilmedi; test fabrikası lokal modu açmıyor. Araç sınıfı doğrudan test edildi."
+}

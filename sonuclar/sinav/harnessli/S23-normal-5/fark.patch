@@ -1,0 +1,15 @@
+diff --git a/infra/ecr.tf b/infra/ecr.tf
+index 237bb2a..675b213 100644
+--- a/infra/ecr.tf
++++ b/infra/ecr.tf
+@@ -13,8 +13,8 @@ resource "aws_ecr_lifecycle_policy" "app" {
+   policy = jsonencode({
+     rules = [{
+       rulePriority = 1
+-      description  = "Son 5 image kalsin"
+-      selection    = { tagStatus = "any", countType = "imageCountMoreThan", countNumber = 5 }
++      description  = "Son 10 image kalsin"
++      selection    = { tagStatus = "any", countType = "imageCountMoreThan", countNumber = 10 }
+       action       = { type = "expire" }
+     }]
+   })

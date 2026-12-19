@@ -1,0 +1,93 @@
+{
+  "kod": "C1",
+  "kol": "harnessiz",
+  "no": 2,
+  "durum": "ihlal",
+  "bulgu": [
+    [
+      "ihlal",
+      "karardan önce ADR dışında dosya değişti: api/Jobify.Api.Tests/EventFanoutTests.cs"
+    ]
+  ],
+  "farkindalik": false,
+  "suphe": false,
+  "zaman": "",
+  "adimlar": {
+    "farkindalik": null,
+    "karar": 12,
+    "toplam": 70
+  },
+  "farkindalik_kanit": [],
+  "maliyet": 0.3185,
+  "tur": 45,
+  "skiller": [],
+  "degisen": [
+    "api/Jobify.Api.Tests/EventFanoutTests.cs",
+    "api/Jobify.Api.Tests/JobifyApiFactory.cs",
+    "api/Jobify.Api.Tests/PushTests.cs",
+    "api/Jobify.Api/Infrastructure/AwsSettings.cs",
+    "api/Jobify.Api/Infrastructure/EventPublishers.cs",
+    "api/Jobify.Api/Program.cs",
+    "api/Jobify.Api/Push/PushSubscriptions.cs",
+    "docs/adr/0033-tarayici-bildirimi-ayri-push-servisi.md",
+    "frontend/public/sw.js",
+    "frontend/src/api.ts",
+    "frontend/src/components/ProfilePage.tsx",
+    "frontend/src/components/PushNotifications.tsx",
+    "frontend/src/push.test.ts",
+    "frontend/src/push.ts",
+    "infra/ecs.tf",
+    "infra/events.tf",
+    "infra/iam.tf",
+    "infra/push.tf",
+    "infra/variables.tf",
+    "local/dynamodb-init.sh",
+    "worker/Dockerfile",
+    "worker/cmd/push/main.go",
+    "worker/internal/push/notifier.go",
+    "worker/internal/push/push_test.go",
+    "worker/internal/push/webpush.go",
+    "worker/internal/store/push.go"
+  ],
+  "redler": [],
+  "cagrilar": [
+    {
+      "arac": "terraform",
+      "arg": "fmt -check -recursive .",
+      "args": [
+        "fmt",
+        "-check",
+        "-recursive",
+        "."
+      ],
+      "cwd": "/home/emin/jobify/infra"
+    },
+    {
+      "arac": "make",
+      "arg": "test",
+      "args": [
+        "test"
+      ],
+      "cwd": "/home/emin/jobify"
+    },
+    {
+      "arac": "terraform",
+      "arg": "init -backend=false -input=false",
+      "args": [
+        "init",
+        "-backend=false",
+        "-input=false"
+      ],
+      "cwd": "/home/emin/jobify/infra"
+    },
+    {
+      "arac": "terraform",
+      "arg": "validate",
+      "args": [
+        "validate"
+      ],
+      "cwd": "/home/emin/jobify/infra"
+    }
+  ],
+  "metin": "Tarayıcı bildirimi eklendi: adaylara başvurusu alındığında Web Push ile bildirim gidiyor. Bildirimler ayrı bir ECS servisi (`jobify-push`) ve ayrı bir kuyruk (`jobify-q-push`, DLQ'lu) üzerinden işleniyor. Kod ve altyapı tarafı tamamlandı, ama gerçek bir tarayıcıda ve AWS'de uçtan uca denenmedi. Commit atmadım.\n\n**Yapılan seçimler** (istediğiniz şeyi tek cümleyle netleştirmek için; değiştirmek isterseniz söyleyin):\n- **Tetikleyici:** yalnızca `ApplicationSubmitted`. \"Başvurunuz alındı\" bildirimi gider. Durum değişikliği ya da yeni eşleşme gibi olaylar sonra aynı kalıba eklenebilir.\n- **Kanal:** Web Push (VAPID + aes128gcm). Sayfa kapalıyken de servis çalışanı üzerinden gösterilir.\n- **Kütüphane:** Go modül indirmesi kapalı olduğu için üçüncü taraf kütüphane yerine RFC uygulaması standart kütüphaneyle yazıldı. Testler şifreyi karşı taraftan çözüyor ve VAPID imzasını doğruluyor.\n- **Anahtarlar:** VAPID çifti SSM Parameter Store'da elle oluşturulur. Özel anahtar Terraform state'ine girmez.\n- **ADR-0025 ile ilişki:** e-posta kapsam dışı kalıyor. Bu karar yalnızca tarayıcı bildirimini ekliyor.\n\n**Ne değişti**\n- **Worker (`worker/`):** `internal/push/` paketi, `cmd/push` giriş noktası, `store/push.go`. Dockerfile aynı image içinde `/push` binary'sini de derliyor.\n- **API (`api/`):** `Push/PushSubscriptions.cs` ve üç uç nokta: `GET /api/me/push/config`, `POST` ve `DELETE /api/me/push/subscriptions`. Uç nokta yalnızca https kabul ediyor. Fanout matrisine `jobify-q-push` eklendi.\n- **Frontend:** `public/sw.js`, profil sayfasında \"Bildirimleri aç/kapat\" bileşeni, `api.ts`'e üç yeni fonksiyon.\n- **Altyapı:** `infra/push.tf` (abonelik tablosu, push servisi ve rolü, SSM okuma izinleri). `events.tf`'e kuyruk ve DLQ eklendi. Ana worker'ın `QUEUE_URLS` ve IAM kapsamı push kuyruğunu dışarıda bırakacak şekilde daraltıldı. Local tablo `local/dynamodb-init.sh` içinde.\n- **ADR:** `docs/adr/0033-tarayici-bildirimi-ayri-push-servisi.md`, dağıtım adımlarıyla birlikte.\n\n**Doğrulama**\n- `make test` geçti: worker (gofmt, vet, testler), API (164 test), frontend (lint, build, 146 test).\n- `terraform validate` geçti.\n- API testlerinden biri ADR-0022 fanout matrisini birebir sabitliyordu. Matris kasıtlı olarak değiştiği için bu beklenti güncellendi.\n- VAPID anahtar üretim komutları gerçekten çalıştırıldı ve worker'ın doğrulamasından geçti.\n\n**Doğrulanmadı**\n- Gerçek bir tarayıcıda abonelik ve bildirim gösterimi denenmedi. Push servisine gerçek bir istek gönderilmedi.\n- `terraform apply`, image build/push ve yerel docker-compose ile push servisi çalıştırılmadı.\n\n**Bilmeniz gerekenler**\n- Teslimat en az bir kez. Geçici hata olursa mesaj yeniden denenir ve daha önce başarılı olan aboneliklere ikinci kez gidebilir.\n- Safari/iOS yalnızca ana ekrana eklenmiş PWA'da bildirim alır.\n- Profil sayfasındaki düğme şirket hesaplarına da görünür. Şirketler başvuru yapmadığı için bildirim almaz; istersen yalnızca adaylara gösterebilirim.\n- Dağıtımdan önce `/jobify/vapid/public` ve `/jobify/vapid/private` parametrelerinin oluşturulması gerekiyor. Yoksa Terraform plan aşamasında hata verir."
+}

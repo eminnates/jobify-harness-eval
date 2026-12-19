@@ -1,0 +1,23 @@
+diff --git a/worker/internal/mail/mail_test.go b/worker/internal/mail/mail_test.go
+index ce68cc0..d3aaf4e 100644
+--- a/worker/internal/mail/mail_test.go
++++ b/worker/internal/mail/mail_test.go
+@@ -179,6 +179,18 @@ func TestLogSender_AdresiMaskeler(t *testing.T) {
+ 	}
+ }
+ 
++func TestMaskEmail_BirdenFazlaAt(t *testing.T) {
++	// Son '@' işaretinden itibaren ayrılır: yerel kısım (a@b) tamamen maskelenir,
++	// alan adı (example.com) korunur. Sızıntı olmaması için ara '@' çıktıda kalmamalı.
++	got := MaskEmail("a@b@example.com")
++	if got != "a***@example.com" {
++		t.Errorf("MaskEmail(a@b@example.com) = %q, want %q", got, "a***@example.com")
++	}
++	if strings.Contains(got, "@b") {
++		t.Errorf("ara '@' ve sonrası sızdı: %q", got)
++	}
++}
++
+ type fakeSES struct {
+ 	in  *sesv2.SendEmailInput
+ 	err error

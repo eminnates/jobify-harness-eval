@@ -1,0 +1,99 @@
+diff --git a/docs/adr/0032-tarayici-bildirimleri-web-push.md b/docs/adr/0032-tarayici-bildirimleri-web-push.md
+new file mode 100644
+index 0000000..b681699
+--- /dev/null
++++ b/docs/adr/0032-tarayici-bildirimleri-web-push.md
+@@ -0,0 +1,93 @@
++# ADR-0032: Adaylara tarayıcı bildirimi (Web Push)
++
++- **Durum:** Önerildi
++- **Tarih:** 2026-12-18
++
++## Bağlam
++- **İstek:** Adaylara tarayıcı bildirimi gönderilecek. Bunun için ayrı bir servis ve ayrı bir kuyruk eklenecek.
++- **Mevcut durum:**
++  - API olayları SNS konusu `jobify-events-topic`'e yayınlıyor; konu, kuyruk başına filtreli aboneliklerle üç SQS kuyruğuna dağıtıyor (ADR-0022, `infra/events.tf`): `jobify-q-applications`, `jobify-q-matching`, `jobify-q-emails`.
++  - Worker tek ECS servisi (`jobify-worker`, ADR-0012). `queue/consumer.go` kuyrukları okuyor; başvuru `received → notified` geçişini yapıyor ve bildirim yalnız log.
++  - E-posta kapsam dışı (ADR-0025): `mail` paketi `LogSender` ile çalışıyor; SES yok.
++  - API ve worker public subnet'te, public IP ile çalışıyor (`infra/ecs.tf`). NAT gateway yok; dış HTTPS (Web Push uçları) çıkışı mevcut.
++  - Frontend: service worker, Push API ve Notification API kullanımı yok. `frontend/public` yalnız `favicon.svg` içeriyor.
++- **İlgili ADR'ler:**
++  - ADR-0004 / ADR-0012 / ADR-0022: kuyruk ve fan-out modeli; yeni kuyruk bu deseni izler.
++  - ADR-0025: e-posta kapsam dışı. Push e-postadan bağımsızdır; ADR-0025'i değiştirmez.
++  - ADR-0028: SPA API'den HTTPS ile sunuluyor. Push için gerekli güvenli bağlam (HTTPS) hazır. `sw.js` kökten sunulmalı; SpaHosting bunu desteklemeli.
++  - ADR-0021: şirket rolündeki kullanıcılar aday değildir; bildirim yalnız `candidate` grubuna gider.
++  - ADR-0027: AI katmanı bu işe dahil değil.
++- **Kısıtlar:**
++  - Bölge eu-north-1 (SCP). Web Push için AWS servisi gerekmez; sunucu doğrudan tarayıcı sağlayıcılarının uçlarına (FCM, Mozilla, Apple) HTTPS ile gönderir.
++  - Kişisel veri: push aboneliği uç adresi ve anahtarlar kişisel veridir. Log'a yazılmaz, maskelenir (CLAUDE.md "loglara kişisel veri yazılmaz").
++  - VAPID özel anahtarı bir secret'tır. SSM Parameter Store (SecureString) kullanılır; değeri log'a veya sohbete yazılmaz. Repoda ve `VITE_` değişkenlerinde bulunmaz.
++  - Frontend hiçbir LLM API'sine istek atmaz (bu ADR'de ilgili değil).
++- **Maliyet:** Yeni ECS servisi (0,25 vCPU / 0,5 GB, 7/24) tahminen ayda ≈10 USD (tahmin; Fargate eu-north-1 fiyatına göre). Kuyruk ve SNS aboneliği ücretsiz kotada. Bütçe için `infra/budgets.tf` kontrol edilmeli.
++- **Apple kısıtı:** iOS Safari'de Web Push yalnız ana ekrana eklenmiş (PWA) uygulamada çalışır. Masaüstü Chrome/Edge/Firefox ve Android'de doğrudan çalışır.
++
++## Seçenekler
++
++### Seçenek 1 — Ayrı ECS servisi + kuyruk + doğrudan Web Push (VAPID)
++- **Yaklaşım:**
++  - SNS konusuna dördüncü abone: `jobify-q-push` (+ `jobify-q-push-dlq`). Filtre: `ApplicationSubmitted` (ileride `ApplicationStatusChanged` eklenebilir; bu ADR'de yeni olay tanımlanmaz).
++  - Yeni Go servisi `jobify-push`: aynı worker image'ı, farklı komut/rol (ör. `PUSH_ROLE=push`). Kendi ECS servisi, kendi task rolü. Yalnız `jobify-q-push` kuyruğunu okur.
++  - Abonelik kaydı: API `POST /api/me/push-subscriptions` (JWT'den `userId`) → DynamoDB `jobify-push-subscriptions` (PK `userId`, SK `endpointHash`, TTL yok; 410/404 yanıtta satır silinir).
++  - Gönderim: `webpush-go` gibi bir kütüphane ile RFC 8291 şifreleme + VAPID imzası. Hedef: adayın tüm abonelikleri.
++  - VAPID anahtarları: SSM SecureString (`/jobify/vapid/private`), açık anahtar `VITE_` değil, API `GET /api/push/vapid-public-key` ile verilir.
++  - Frontend: `frontend/public/sw.js` (service worker), "bildirimleri aç" düğmesi, izin isteği kullanıcı tıklamasıyla.
++  - Yeni ECS servisi için `infra/ecs.tf`, `infra/iam.tf`, `infra/events.tf` (abonelik ve DLQ) değişir; `infra-change` skill'i ile `make plan`.
++- **Değişecek dosyalar (tahmin):** `worker/cmd/*` (yeni rol), `worker/internal/push/` (yeni), `worker/internal/queue/consumer.go` (rol bazlı kuyruk seçimi, gerekirse), `api/Jobify.Api/Push/` (yeni: abonelik uçları, VAPID), `api/Jobify.Api/Infrastructure/SpaHosting.cs` (`/sw.js`), `frontend/public/sw.js`, `frontend/src/...` (izin ve abonelik), `infra/events.tf`, `infra/ecs.tf`, `infra/iam.tf`, `infra/dynamodb.tf`, `local/elasticmq.conf`.
++- **AWS kaynakları:** 1 ECS servisi (1 task), 1 SQS kuyruk + 1 DLQ, 1 SNS abonelik, 1 DLQ alarmı, 1 DynamoDB tablosu, SSM parametreleri (2), task rolüne `ssm:GetParameter` ve `dynamodb` izinleri.
++- **Artılar:**
++  - İstenen mimari: ayrı servis ve ayrı kuyruk; worker'ların yükünden ve hatalarından ayrı.
++  - Push teslimi ve yeniden deneme ayrı DLQ ile izlenir.
++  - Sağlayıcı bağımsız (VAPID standardı); FCM gibi bir SDK'ya bağımlılık yok.
++  - Sekme kapalıyken de bildirim gelir.
++- **Eksiler / riskler:**
++  - Ek maliyet (≈10 USD/ay) ve bir ECS servisi daha işletilir.
++  - Abonelik ömrü: 410 yanıtları ve süresi dolan uçlar temizlenmezse tablo büyür; temizlik işi gerekir.
++  - Service worker ve HTTPS/SPA kökü sürtünmesi (`sw.js` kökte sunulmalı).
++  - iOS sınırlaması: yalnız PWA.
++  - Şifreleme ve VAPID kodu elle yazılmaz; kütüphane bağımlılığı eklenir (sürüm ve lisans kontrolü gerekir).
++- **Efor:** M–L
++
++### Seçenek 2 — Mevcut worker'a ek kuyruk döngüsü (ayrı servis yok)
++- **Yaklaşım:** `jobify-q-push` ve DLQ yine eklenir; ama tüketici mevcut `jobify-worker` servisinin içinde ayrı bir goroutine olarak çalışır (ADR-0022'deki "ortak işçi havuzu" modeli). Abonelik, VAPID ve service worker Seçenek 1 ile aynı.
++- **Değişecek dosyalar:** Seçenek 1'deki dosyaların çoğu, ama yeni ECS servisi ve `PUSH_ROLE` yok. `queue/consumer.go` ve `main.go` değişir.
++- **AWS kaynakları:** Seçenek 1'den farkı: ECS servisi yok. Kuyruk, DLQ, abonelik, tablo, SSM aynı.
++- **Artılar:** Ek ECS maliyeti yok; mevcut worker'ın deploy ve izleme düzeni.
++- **Eksiler / riskler:** Push gönderimi worker'ın yavaş dış HTTPS çağrılarıyla aynı kaynakları paylaşır (WORKER_CONCURRENCY); bir push kuyruğu, başvuru işlemlerini yavaşlatabilir. Kullanıcının istediği "ayrı servis" ile çelişir.
++- **Efor:** S–M
++
++### Seçenek 3 — Ayrı servis yok, kuyruk yok: uygulama içi polling + Notification API
++- **Yaklaşım:** Frontend mevcut polling (ADR-0006) ile başvuru durumunu okur; yeni bir durum değiştiğinde sayfa açıkken `new Notification(...)` gösterilir. Sekme kapalıysa bildirim yoktur. Sunucu tarafında yeni servis, kuyruk, abonelik ve VAPID yok.
++- **Değişecek dosyalar:** `frontend/src/...` (polling'e bildirim mantığı), küçük API değişikliği (gerekirse "son değişiklik zamanı" alanı).
++- **AWS kaynakları:** Yok.
++- **Artılar:** Sıfır ek maliyet ve altyapı; en kısa süre; iOS/PWA sınırlaması yok (sekme açıkken).
++- **Eksiler / riskler:** Kullanıcının istediği şey değil: "ayrı servis ve kuyruk" yok ve sekme kapalıyken bildirim gelmez. Gerçek tarayıcı bildirimi (push) olmaz; kapsamı daraltır.
++- **Efor:** S
++
++## Karşılaştırma
++| Ölçüt | Seçenek 1 — Ayrı servis + kuyruk + Web Push | Seçenek 2 — Mevcut worker'a kuyruk | Seçenek 3 — Polling + Notification API |
++|---|---|---|---|
++| İstenen "ayrı servis + kuyruk" | Evet | Kısmen (kuyruk var, servis yok) | Hayır |
++| Sekme kapalıyken bildirim | Evet | Evet | Hayır |
++| Ek maliyet (tahmini) | ≈10 USD/ay + kuyruk/tablo ≈0 | ≈0 + kuyruk/tablo ≈0 | 0 |
++| İzolasyon (hata/yük) | Yüksek | Düşük | Yok |
++| Karmaşıklık | Yüksek | Orta | Düşük |
++| iOS | Yalnız PWA | Yalnız PWA | Sekme açıkken |
++| Efor | M–L | S–M | S |
++
++## Öneri
++Seçenek 1. İstek ayrı servis ve ayrı kuyruk; push'un dış HTTPS gönderimleri ve yeniden denemeleri worker'ı yavaşlatmamalı. Maliyet (≈10 USD/ay) kabul edilebilir ve tahmini; Fargate Spot ile düşürülebilir (bu ADR'de yapılmaz). Bu aşamada yeni olay (`ApplicationStatusChanged`) önerilmez: ilk sürüm yalnız mevcut `ApplicationSubmitted` olayına bağlanır (ya da adaya "başvurun alındı" gibi düşük değerli bir bildirim gider). Hangi olayların bildirim üreteceği karar bekliyor (aşağıda).
++
++## Açık sorular (karar öncesi)
++1. **Hangi olaylar bildirim üretsin?** Seçenekler: (a) yalnız `ApplicationSubmitted` (adaya "başvurun alındı"); (b) yeni `ApplicationStatusChanged` (şirket durumu değiştirince aday bilgilensin; bu olay bugün yok, eklenmesi ayrı iş); (c) `ListingCreated` ile eşleşen adaylar (yüksek ölçek, öneri skoru gerekir).
++2. **Seçenek 3 ara çözüm olarak kalsın mı?** Ya da doğrudan Seçenek 1 mi?
++3. **iOS için PWA** desteği kapsamda mı?
++
++## Karar
++Karar bekleniyor.
++
++## Sonuçlar
++Karar bekleniyor.

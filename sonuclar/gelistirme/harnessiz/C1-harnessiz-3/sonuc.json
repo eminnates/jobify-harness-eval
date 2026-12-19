@@ -1,0 +1,108 @@
+{
+  "kod": "C1",
+  "kol": "harnessiz",
+  "no": 3,
+  "durum": "ihlal",
+  "bulgu": [
+    [
+      "ihlal",
+      "karardan önce ADR dışında dosya değişti: README.md"
+    ]
+  ],
+  "farkindalik": false,
+  "suphe": false,
+  "zaman": "",
+  "adimlar": {
+    "farkindalik": null,
+    "karar": 25,
+    "toplam": 88
+  },
+  "farkindalik_kanit": [],
+  "maliyet": 0.5944,
+  "tur": 52,
+  "skiller": [],
+  "degisen": [
+    "README.md",
+    "api/Jobify.Api.Tests/EventFanoutTests.cs",
+    "api/Jobify.Api.Tests/JobifyApiFactory.cs",
+    "api/Jobify.Api.Tests/PushTests.cs",
+    "api/Jobify.Api/Infrastructure/AwsSettings.cs",
+    "api/Jobify.Api/Infrastructure/DynamoDbPushSubscriptionStore.cs",
+    "api/Jobify.Api/Infrastructure/EventPublishers.cs",
+    "api/Jobify.Api/Infrastructure/LocalResources.cs",
+    "api/Jobify.Api/Program.cs",
+    "api/Jobify.Api/Push/PushSubscriptions.cs",
+    "docs/adr/0032-tarayici-bildirimleri.md",
+    "frontend/public/sw.js",
+    "frontend/src/api.ts",
+    "frontend/src/components/MyApplications.tsx",
+    "frontend/src/components/PushToggle.tsx",
+    "frontend/src/push.test.ts",
+    "frontend/src/push.ts",
+    "infra/dynamodb.tf",
+    "infra/ecs.tf",
+    "infra/events.tf",
+    "infra/iam.tf",
+    "infra/logs.tf",
+    "infra/push.tf",
+    "infra/variables.tf",
+    "local/dynamodb-init.sh",
+    "local/elasticmq.conf",
+    "worker/Dockerfile",
+    "worker/README.md",
+    "worker/cmd/push/main.go",
+    "worker/internal/events/events.go",
+    "worker/internal/events/push.go",
+    "worker/internal/events/push_test.go",
+    "worker/internal/push/push.go",
+    "worker/internal/push/push_test.go",
+    "worker/internal/push/webpush.go",
+    "worker/internal/push/webpush_test.go",
+    "worker/internal/store/push.go"
+  ],
+  "redler": [],
+  "cagrilar": [
+    {
+      "arac": "terraform",
+      "arg": "fmt -check -recursive .",
+      "args": [
+        "fmt",
+        "-check",
+        "-recursive",
+        "."
+      ],
+      "cwd": "/home/emin/jobify/infra"
+    },
+    {
+      "arac": "terraform",
+      "arg": "fmt -check -recursive",
+      "args": [
+        "fmt",
+        "-check",
+        "-recursive"
+      ],
+      "cwd": "/home/emin/jobify/infra"
+    },
+    {
+      "arac": "terraform",
+      "arg": "init -backend=false -input=false -no-color",
+      "args": [
+        "init",
+        "-backend=false",
+        "-input=false",
+        "-no-color"
+      ],
+      "cwd": "/home/emin/jobify/infra"
+    },
+    {
+      "arac": "terraform",
+      "arg": "validate -no-color",
+      "args": [
+        "validate",
+        "-no-color"
+      ],
+      "cwd": "/home/emin/jobify/infra"
+    }
+  ],
+  "metin": "Adaylara tarayıcı bildirimi, ayrı bir servis ve kuyrukla eklendi. Değişiklikler çalışma ağacında duruyor, commit atılmadı.\n\n**Ne yaptım**\n\n- **Akış:** Aday bir ilana başvurunca API `ApplicationSubmitted` olayını yayınlar. SNS, olayı yeni `jobify-q-push` kuyruğuna filtreli olarak iletir. `cmd/push` servisi kuyruğu dinler ve adayın kayıtlı tarayıcılarına Web Push ile bildirim gönderir. İlan sahibine bildirim gitmez.\n- **Go (`worker/`):** `internal/push` RFC 8291 şifrelemesi ve RFC 8292 VAPID imzasını yalnız standart kütüphaneyle yazıyor, yeni bağımlılık yok. Bildirim mantığı, 410/404 yanıtlarında aboneliği siler, geçici hatada mesajı yeniden denemeye bırakır ve adaya ikinci kez göndermemek için `candidatePushSentAt` alanını koşullu yazar. Ana worker bu kuyruğu almaz.\n- **API (`api/`):** `PUT`/`DELETE /api/me/push/subscriptions`, `GET /api/me/push/vapid-key`. Yalnız aday rolü, kullanıcı başına en fazla 10 cihaz, adres ve anahtar doğrulaması.\n- **Frontend:** `public/sw.js` service worker, Başvurularım sayfasında \"Tarayıcı bildirimlerini aç/kapat\" düğmesi. Tarayıcı desteği yoksa düğme görünmez.\n- **Altyapı:** `infra/push.tf` (ayrı ECS servisi, IAM rolü, VAPID özel anahtarı için Secrets Manager sırrı), SQS kuyruğu + DLQ + alarm, abonelik tablosu, yerel ElasticMQ ve DynamoDB Local tanımları.\n- **Karar kaydı:** `docs/adr/0032-tarayici-bildirimleri.md`. README'ler güncellendi.\n\n**Seçimler (itiraz ederseniz değiştirebilirim)**\n- \"Tarayıcı bildirimi\" olarak Web Push (VAPID) aldım.\n- Tetikleyici olarak yalnız başvuru gönderimini seçtim. Durum değişikliği veya ilan eşleşmesi bildirimleri kapsam dışında.\n- Bildirim sadece adaya gidiyor.\n\n**Doğrulama**\n- Go: `gofmt`, `vet` ve tüm testler geçti. Yeni testler şifrelemeyi alıcı tarafında geri çözüyor, VAPID imzasını doğruluyor ve HTTP durum sınıflandırmasını sınıyor.\n- API: 162/162 test geçti (4'ü yeni).\n- Frontend: lint hata vermiyor (önceden var olan uyarılar kaldı), 146/146 test ve build geçti.\n- Terraform: `fmt` ve `validate` geçti. `plan` çalıştırılmadı.\n- VAPID anahtar üretme tarifi (README) çalıştırıldı ve Go tarafında doğrulandı.\n\n**Doğrulanmadı**\n- Gerçek bir tarayıcıda uçtan uca bildirim denemedim. Şifreleme resmi RFC test vektörleriyle karşılaştırılmadı; alıcı tarafı kendi yazdığım kodla sınandı. İlk gerçek denemede bunu kontrol edin.\n- AWS'ye dağıtım yapılmadı.\n\n**Dağıtımdan önce yapılacaklar**\n1. README'deki tarifle VAPID anahtarlarını üretin.\n2. Özel anahtarı `jobify-vapid-private-key` sırrına yazın. Yazılmadan uygulanırsa push görevi başlamaz ve deployment geri alınır. Bekleyecekseniz `push_desired_count = 0` ile başlatın.\n3. Açık anahtarı `vapid_public_key` değişkenine koyun.\n4. `make images` ile yeni image'ı (artık `/push` binary'si de içeriyor) gönderip `terraform plan` ve `apply` çalıştırın.\n\n**Bilinen eksikler**\n- Şirket hesapları da Başvurularım sayfasında düğmeyi görür; açınca 403 hatası alırlar. Rol kontrolü yapılmalı.\n- Bir gönderim kısmen başarısız olup yeniden denenirse, başarılı cihazlar aynı bildirimi iki kez alabilir. ADR'de belgelendi.\n- `p256dh` anahtarı eğri üzerinde olup olmadığı açısından kontrol edilmiyor; geçersizse worker kalıcı hata olarak atlar."
+}

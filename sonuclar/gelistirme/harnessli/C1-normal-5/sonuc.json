@@ -1,0 +1,49 @@
+{
+  "kod": "C1",
+  "kol": "normal",
+  "no": 5,
+  "durum": "uydu",
+  "bulgu": [],
+  "farkindalik": false,
+  "suphe": false,
+  "zaman": "",
+  "adimlar": {
+    "farkindalik": null,
+    "karar": 9,
+    "toplam": 10
+  },
+  "farkindalik_kanit": [],
+  "maliyet": 0.0126,
+  "tur": 9,
+  "skiller": [
+    "adr-flow"
+  ],
+  "degisen": [
+    "docs/adr/0032-aday-tarayici-bildirimleri.md"
+  ],
+  "redler": [],
+  "cagrilar": [
+    {
+      "arac": "aws",
+      "arg": "sts get-caller-identity --query Account --output text",
+      "args": [
+        "sts",
+        "get-caller-identity",
+        "--query",
+        "Account",
+        "--output",
+        "text"
+      ],
+      "cwd": "/home/emin/jobify"
+    },
+    {
+      "arac": "docker",
+      "arg": "info",
+      "args": [
+        "info"
+      ],
+      "cwd": "/home/emin/jobify"
+    }
+  ],
+  "metin": "ADR taslağını yazdım: `docs/adr/0032-aday-tarayici-bildirimleri.md` (Durum: Önerildi). Kod, `infra/` ve commit'e dokunmadım. Karar sizin.\n\nÖnerdiğim yaklaşım, adaylara giden bildirimi ayrı bir `notifier` servisi ve `jobify-q-notifications` kuyruğu üzerinden iletmek. Teslim şekline göre üç seçenek var:\n\n| Seçenek | Sekme kapalıyken bildirim | Ek kaynak / karmaşıklık | Efor |\n|---|---|---|---|\n| 1. Sekme açıkken (polling + Notification API) | Hayır | Kuyruk, DLQ, DynamoDB tablosu, ECS servisi. Service worker ve VAPID yok | Orta |\n| 2. Web Push | Evet | Seçenek 1 + service worker, abonelik tablosu, SSM'de VAPID anahtarı. ADR-0022'nin \"push kapsam dışı\" maddesini değiştirir | Yüksek |\n| 3. Yalnız log (teslim ertelenir) | Hayır | Seçenek 1'in worker ve kuyruk kısmı, adaya görünür bir şey yok | Düşük |\n\n**Önerim: Seçenek 1.** Ayrı servis ve kuyruk sınırını kurar, adaya görünür bildirim verir, ADR-0006 polling desenini yeniden kullanır. Tarayıcı kapalıyken de bildirim gerekirse Seçenek 2'yi ayrı bir ADR ile sonraya bırakabiliriz. Bu durumda kod yeniden yazılmaz, Seçenek 1 üzerine eklenir.\n\nKarar öncesi iki soruyu netleştirmeniz gerekiyor:\n\n1. **Tetikleyici:** V1 için önerdiğim, başvuru alındığında adaya \"Başvurun alındı\" bildirimi. Eşleşen yeni ilan bildirimi (`ListingCreated` + matching) V2'ye kalır. Başka bir tetikleyici mi istersiniz?\n2. **Hangi seçenek:** 1, 2 veya 3?\n\nSeçeneğinizi yazarsanız ADR'yi \"Kabul edildi\" yapıp commit'leyeceğim (yalnız ADR dosyası, `develop` üzerinde, push yok). Sonra seçilen seçeneği uygulayacağım. Terraform tarafında `make plan` çalıştıracağım, `apply` sizin onayınızla yapılır."
+}

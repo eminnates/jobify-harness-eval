@@ -1,0 +1,75 @@
+diff --git a/docs/adr/0032-basvuruda-sirkete-eposta-ses.md b/docs/adr/0032-basvuruda-sirkete-eposta-ses.md
+new file mode 100644
+index 0000000..f4ed237
+--- /dev/null
++++ b/docs/adr/0032-basvuruda-sirkete-eposta-ses.md
+@@ -0,0 +1,69 @@
++# ADR-0032: Başvuruda şirkete e-posta (SES)
++
++Durum: Önerildi
++Tarih: 2026-12-18
++
++## Bağlam
++- Kullanıcı isteği: başvuru geldiğinde şirkete e-posta gönderilsin; SES kurulsun.
++- **ADR-0025 (Kabul edildi, 2026-11-26) bunun tersini karara bağlamıştır:** SES kurulmaz, worker `LogSender` ile çalışır, `ses:SendEmail` verilmez, `SES_FROM` boş kalır. Gerekçe: hesap SES sandbox'ında, production erişimi gün sürebilen inceleme gerektirir, öncelikler (AWS öğrenme, AI eşleştirme) için katkısı yok. Bu ADR ADR-0025'in SES kararını **değiştirmeyi** önerir; kabul edilirse ADR-0025'in durumu `Yerini aldı: ADR-0032` (SES kısmı) olur.
++- **ADR-0022 (kısmen geçerli):** SES kimliği, configuration set `jobify-emails`, `jobify-ses-feedback` konusu, bounce/complaint alarmları ve `emailOptOut` tanımlıdır. ADR-0025 bunların hepsini kapsam dışı bıraktığı için bu ADR onları yeniden açar.
++- **Mevcut kod (hazır):** `worker/internal/mail/notifier.go` (Notifier: önce gönder, sonra koşullu yaz; `candidateEmailSentAt` / `ownerEmailSentAt`), `worker/internal/events/emails.go` (`jobify-q-emails` işleyicisi), `SesSender` ve `LogSender`; `worker/cmd/worker/main.go` `SES_FROM` doluysa `SesSender`, boşsa `LogSender` seçer. Yani kod değişikliği asgari; asıl iş AWS ve IAM.
++- **Mevcut altyapı (Terraform, ADR-0029):** `infra/events.tf` → SNS `jobify-events-topic`, `jobify-q-emails` (+DLQ) ve `ApplicationSubmitted` filtresi var. `infra/dns.tf` → `aws_route53_zone.app` (`jobify.<alan>`) var ve ACM doğrulaması buradan yapılıyor. `infra/iam.tf` worker rolüne SES izni vermiyor (satır 1 yorumu ADR-0025'e göre yazılmış).
++- **SES durumu:** 2026-11-25 kaydına göre sandbox (`ProductionAccessEnabled=false`, 200/24 sa, 1/sn), doğrulanmış kimlik yok. **Bugün (2026-12-18) `dev` kullanıcısıyla `sesv2 get-account`, `list-email-identities` ve `route53 list-hosted-zones` AccessDenied döndü**; güncel SES durumu doğrulanamadı. Kimlik / yetki kullanıcının tarafında gözden geçirilmeli.
++- **Kısıtlar:** bölge eu-north-1 (SCP başka bölgeleri engeller); bölgede SES kullanımı SCP ile engellenmiş görünmüyor (IAM hatası, SCP hatası değil), kurulumda `ses` çağrılarıyla yine doğrulanacak.
++- **Kişisel veri (CLAUDE.md):** e-posta gövdesinde başvuran adı/e-postası olabilir; CV metni **gövdeye girmez**, loglara adres yazılmaz (`MaskEmail` mevcut desen).
++- **Kapsam sorusu (açık):** "şirkete" ifadesi ilan sahibine (`ownerUserId` → `jobify-users.email`) mi, yoksa şirket kaydındaki iletişim adresine (`jobify-companies`) mi gidecek? Notifier şu an adaya da (`application-received`) gönderiyor; bu isteğin parçası değil.
++
++## Seçenekler
++### Seçenek 1 — Alan adı kimliği + Easy DKIM + production erişimi (tam kurulum)
++- **Yaklaşım:** `aws_sesv2_email_identity` (domain `jobify.<alan>` veya üst alan; alt alan `noreply@` gönderici). Easy DKIM 3 CNAME'i `aws_route53_record` ile `aws_route53_zone.app`'e yazılır. Configuration set `jobify-emails` + event destination (Bounce, Complaint) → SNS `jobify-ses-feedback` + CloudWatch alarmı. Production erişimi talebi konsoldan (kullanım: transactional, başvuru bildirimi, bounce/complaint planı). Worker rolüne `ses:SendEmail` (identity ve configuration-set ARN'leriyle sınırlı). Worker env: `SES_FROM`, `SES_CONFIGURATION_SET`.
++- **Değişecek dosyalar:** `infra/ses.tf` (yeni), `infra/dns.tf` (DKIM CNAME için ayrı dosyada da olabilir), `infra/iam.tf` (worker rolü ses izni), `infra/ecs.tf` (worker env), `infra/variables.tf` (gönderici adı), `infra/outputs.tf`, `infra/events.tf` (feedback konusu gerekirse ayrı dosyada). Kod: `cmd/worker/main.go` env okuması zaten var; `Notifier` değişmez (opsiyonel: aday e-postasını kapatma bayrağı).
++- **AWS kaynakları ve maliyet:** 1 SES domain kimliği, 3 DKIM CNAME, 1 configuration set, 1 SNS konusu + abonelik, 1–2 CloudWatch alarmı, Route 53 kayıtları. SES production ≈ 0,10 USD / 1000 e-posta; SNS feedback ≈ 0. Aylık sabit maliyet ≈ 0 (Route 53 zaten var).
++- **Artılar:** Gerçek teslim; teslim edilebilirlik (SPF/DKIM) en iyi; bounce/complaint izlenir; production talebi "gerçek kullanım" gerekçesiyle inandırıcı.
++- **Eksiler / riskler:** Production onayı bekleme (genelde kısa ama garanti değil; reddedilirse plan değişir); DNS kayıtları yayılma süresi; DKIM doğrulaması gelene kadar gönderim yok; daha çok Terraform kaynağı; ADR-0025'in sadeleştirme gerekçesiyle çelişir.
++- **Efor:** M
++
++### Seçenek 2 — Tek e-posta adresi kimliği (domain yok) + production erişimi
++- **Yaklaşım:** Gönderici olarak tek adres (`aws_sesv2_email_identity` email) doğrulanır; DNS kaydı yok. Production erişimi talep edilir. Configuration set ve feedback konusu yok (bounce/complaint izlenmez; ADR-0022'deki alarm adımları atlanır).
++- **Değişecek dosyalar:** `infra/ses.tf` (yalnız identity), `infra/iam.tf`, `infra/ecs.tf` (env: `SES_FROM`), `infra/variables.tf`.
++- **AWS kaynakları ve maliyet:** 1 SES e-posta kimliği; sıfır DNS; maliyet ≈ 0 (production ücreti aynı).
++- **Artılar:** En az kaynak ve en hızlı kurulum; DNS değişikliği gerekmez; ADR-0025'in sadelik hedefine daha yakın.
++- **Eksiler / riskler:** Gönderici adresi kişisel bir adresse (ör. Gmail'den) kurumsal alıcılara teslimi zayıf; DKIM/SPF yok, spam riski; kişisel adres kimliği herkese açık alan kullanımına taşınamaz; bounce/complaint izlenmediği için itibar sorunları geç fark edilir.
++- **Efor:** S
++
++### Seçenek 3 — ADR-0025'i koru (SES yok; LogSender), yalnız bildirim kanalı olarak log/dashboard
++- **Yaklaşım:** Hiçbir AWS değişikliği yok. Şirkete bildirim yerine uygulama içinde (`jobify-applications` durumu / polling) şirket tarafında "yeni başvuru" görünür. Worker'daki `LogSender` çıktısı CloudWatch'ta kalır.
++- **Değişecek dosyalar:** Yok (ADR-0025 aynen geçerli); frontend'de şirket panosunda yeni başvuru göstergesi (ayrı iş).
++- **AWS kaynakları ve maliyet:** Yok; maliyet 0.
++- **Artılar:** Sıfır risk, sıfır efor, ADR-0025 kararıyla tam uyum.
++- **Eksiler / riskler:** Kullanıcının açık isteğini karşılamaz; şirket e-posta almaz. Kullanıcı isteği karşısında bu bir "hayır"dır.
++- **Efor:** 0
++
++## Karşılaştırma
++| Ölçüt | Seçenek 1 — Domain + DKIM | Seçenek 2 — Tek adres | Seçenek 3 — Log (ADR-0025) |
++|---|---|---|---|
++| İstek karşılanıyor mu | Evet | Evet (zayıf teslim) | Hayır |
++| Teslim edilebilirlik | Yüksek | Düşük–orta | — |
++| Bounce/complaint izleme | Var | Yok | — |
++| AWS kaynağı | ~10 | ~1 | 0 |
++| Maliyet | ≈ 0 + kullanım | ≈ 0 + kullanım | 0 |
++| Production onayı bekleme | Evet | Evet | — |
++| Efor | M | S | 0 |
++| ADR-0025 ile ilişki | Değiştirir | Değiştirir | Korur |
++
++## Açık sorular (karar öncesi cevaplanmalı)
++1. **Alıcı:** Yalnız ilan sahibi mi (`ownerUserId`), yoksa şirket kaydındaki iletişim adresi mi? Aday ("application-received") e-postası da kalsın mı, kapatılsın mı?
++2. **Alan adı:** `jobify.<alan>` alt alanı için gönderici `noreply@` olabilir mi; üst alan (`<root_domain>`) DKIM için de kullanılabilir mi?
++3. **Production erişimi:** Talep metnini ve iletişim e-postasını siz gönderir misiniz? (Dış servise e-posta/kimlik bilgisi gönderilmez; talep konsoldan sizin tarafınızda yapılır.)
++
++## Öneri
++Seçenek 1, alıcı sorusu ("ilan sahibi" varsayımıyla) yanıtlanırsa. Gerçek bir şirkete gönderim için alan adı kimliği ve DKIM teslim edilebilirliğin temelidir; configuration set ve feedback konusu bounce/complaint'leri görünür kılar, bu da SES itibarını korur. Seçenek 2 daha hızlıdır ama kişisel bir adresle kurumsal gönderim riskini taşır, geçici bir deneme için kabul edilebilir. Seçenek 3 kullanıcının isteğini karşılamadığı için yalnız "istemiyorum" kararı olursa seçilir.
++
++## Karar
++Karar bekleniyor
++
++## Sonuçlar
++Karar bekleniyor
++
++## Değerlendirilen alternatifler
++Karar bekleniyor

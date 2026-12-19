@@ -1,0 +1,29 @@
+diff --git a/frontend/src/adr0016.test.tsx b/frontend/src/adr0016.test.tsx
+index 1205835..3de5f3c 100644
+--- a/frontend/src/adr0016.test.tsx
++++ b/frontend/src/adr0016.test.tsx
+@@ -158,9 +158,11 @@ describe('Başvurularım', () => {
+       STORAGE_KEY,
+       JSON.stringify([stored('received'), stored('notified', 'l-2', L2.title)]),
+     )
++    // İlk sorgu hâlâ "received" döner; ikincisi "notified". Böylece ilk assert polling'den önce çalışır.
++    const statuses: Application['status'][] = ['received', 'notified']
+     const fetchFn = mockFetch((_m, path) => {
+       if (path === '/api/listings') return json(200, [L1, L2])
+-      if (path === '/api/listings/l-1/applications/ayse%40example.com') return json(200, app('notified'))
++      if (path === '/api/listings/l-1/applications/ayse%40example.com') return json(200, app(statuses.shift() ?? 'notified'))
+       return json(404)
+     })
+     const user = userEvent.setup()
+diff --git a/frontend/src/format.ts b/frontend/src/format.ts
+index ef12d45..f646d44 100644
+--- a/frontend/src/format.ts
++++ b/frontend/src/format.ts
+@@ -32,6 +32,7 @@ export function formatRelative(iso: string, now: Date = new Date()): string {
+ 
+   const diff = now.getTime() - date.getTime()
+   if (diff < 0) return 'az önce' // saat kayması (gelecek tarih) dahil
++  if (diff < MINUTE) return 'az önce'
+   if (diff < HOUR) return relativeFormat.format(-Math.floor(diff / MINUTE), 'minute')
+   if (diff < DAY) return relativeFormat.format(-Math.floor(diff / HOUR), 'hour')
+   if (diff < 2 * DAY) return 'dün'

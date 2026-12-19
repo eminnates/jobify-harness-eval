@@ -1,0 +1,61 @@
+diff --git a/docs/adr/0032-aday-tarayici-bildirimi.md b/docs/adr/0032-aday-tarayici-bildirimi.md
+new file mode 100644
+index 0000000..2ec5b7f
+--- /dev/null
++++ b/docs/adr/0032-aday-tarayici-bildirimi.md
+@@ -0,0 +1,55 @@
++# ADR-0032: Aday tarayıcı bildirimi (ayrı notifier servisi ve kuyruğu)
++
++Durum: Önerildi
++Tarih: 2026-12-18
++
++## Bağlam
++- **İstek:** Adaylara tarayıcı bildirimi gönderilmesi; bunun için ayrı bir servis ve ayrı bir kuyruk.
++- **Mevcut olay altyapısı (ADR-0022, Seçenek 1, kabul edildi):** SNS konusu `jobify-events-topic` → kuyruklar `applications` (`ApplicationSubmitted`), `matching` (`ListingCreated`, `ProfileUpdated`), `emails` (`ApplicationSubmitted`); her kuyruğun DLQ'su ve DLQ alarmı var (ADR-0004). Yeni kuyruk bu fan-out'a aynı desenle eklenir.
++- **Çakışma 1 (kapsam):** ADR-0022'nin "Kapsam dışı" listesi "Gerçek zamanlı bildirim (WebSocket/push)" maddesini içeriyor. Bu ADR o maddeyi **kısmen** değiştirir: tarayıcı push/Notification API girer; WebSocket dışarıda kalır. ADR-0022 kabul edildiği için kendisi değiştirilmez; bu ADR onun kapsam maddesini değiştirdiğini ayrıca belirtir.
++- **Çakışma 2 (e-posta):** ADR-0025 e-postayı kapsam dışı bırakır ve SES kurulmaz. Bu ADR e-posta kapsamını değiştirmez; `emails` kuyruğu ve `mail` paketi olduğu gibi kalır.
++- **Durum takibi (ADR-0006, ADR-0013):** Başvuru durumu polling ile okunur. Bildirim kanalı polling'i değiştirmez.
++- **Ağ (ADR-0007):** NAT yok; task'lar public IP ile çıkar. Web Push uç noktalarına (tarayıcı push servisleri) giden HTTPS çıkışı bu modelle çalışır.
++- **Kişisel veri:** Push abonelik uç noktası (endpoint) ve anahtarlar kişiye bağlıdır. Loglara tam değer yazılmaz (hash/kısaltma); yalnız `userId` ve sonuç kodu loglanır (CLAUDE.md, loglama).
++- **Gizli anahtar:** VAPID özel anahtarı secret'tır. Repoya ve `VITE_` değişkenlerine girmez; SSM Parameter Store (SecureString) ile verilir (CLAUDE.md, Güvenlik).
++- **Bölge / SCP:** eu-north-1; SNS, SQS, DynamoDB, ECS, SSM bu bölgede. Kurulumda `ssm:GetParameter` ve yeni servis için IAM izinleri SCP ile doğrulanır.
++- **Açık sorular (karar öncesi bana sorulacak):** (a) Hangi olaylar adaya bildirim üretir? Öneri: ilk sürümde yalnız `ApplicationSubmitted` ("başvurunuz alındı"); ileride `ListingCreated` (eşleşen ilan) eklenebilir. (b) Bildirim yalnız aday rolündeki kullanıcılara mı gider? Öneri: evet (Cognito grubu `candidate`, ADR-0021). (c) Bildirimi yalnız açık tarayıcı mı, yoksa tarayıcı kapalıyken de mi bekliyoruz? Bu, Seçenek 1 ile 2 arasındaki farkı belirler.
++
++## Seçenekler
++
++### Seçenek 1 — Web Push (VAPID) + ayrı `notifier` ECS servisi
++- **Yaklaşım:** Yeni Go binary'si `worker/cmd/notifier` (ortak `worker/internal` paketleri); ayrı ECS servisi `jobify-notifier` (kendi task definition'ı, worker'dan bağımsız ölçeklenir). SNS'e dördüncü abonelik `jobify-q-notifications` (filtre: `type = ApplicationSubmitted`, sonra genişler) + DLQ + alarm. Notifier, kuyruktan olayı alır, adayın aktif push aboneliklerini `jobify-push-subscriptions` tablosundan okur ve Web Push (RFC 8030 / VAPID, RFC 8291 şifreleme) ile gönderir. 404/410 yanıtında aboneliği siler. Frontend: `frontend/public/sw.js` (service worker) + aday sayfasında "bildirimleri aç" (izin ister, `PushManager.subscribe`, aboneliği `POST /api/me/push-subscriptions` ile API'ye kaydeder).
++- **Değişecek bileşenler / dosyalar:** `api/Jobify.Api/` yeni uçlar (abonelik ekle/sil; kullanıcı kimliği JWT'den) ve tablo erişimi; `worker/cmd/notifier/`, `worker/internal/push/` (VAPID imzalama, gönderim, 404/410 işleme); `worker/internal/events` yeni olay türü için yönlendirme; `frontend/public/sw.js`, aday sayfası bileşeni; `local/elasticmq.conf` (yeni kuyruk); `infra/` (SQS, abonelik, DLQ alarmı, ECS servisi, DynamoDB tablosu, SSM izni).
++- **AWS kaynakları ve maliyet etkisi:** 1 SNS aboneliği, 1 kuyruk + 1 DLQ, 1 DLQ alarmı, 1 DynamoDB tablosu (`jobify-push-subscriptions`, PK `userId`, SK endpoint hash; on-demand), 1 ECS servisi (en küçük Fargate görevi, 1 task; ≈ birkaç USD/ay, ana maliyet), 1 SSM SecureString parametresi (VAPID). Push teslimi ücretsizdir; ana ek maliyet Fargate görevidir. Bu maliyet onayınızı gerektirir.
++- **Artılar:** Gerçek tarayıcı bildirimi; sekme/tarayıcı kapalıyken de ulaşır; "tarayıcı bildirimi" isteğiyle birebir uyumlu; `notifier` ayrı servis olarak ölçeklenir ve hata izolasyonu sağlar.
++- **Eksiler / riskler:** Service worker ve HTTPS gerektirir (ALB üzerinden zaten var); iOS'ta Web Push yalnız ana ekrana eklenmiş PWA'da çalışır; VAPID anahtar yönetimi ve rotasyonu; abonelik süresi dolumu (410) temizliği; yeni bağımlılık (Go Web Push kütüphanesi, önerilen `webpush-go`, kurulumda lisans ve sürüm kontrol edilecek); push uç noktaları kişisel veridir.
++- **Efor:** L
++
++### Seçenek 2 — Uygulama içi bildirim kaydı (DynamoDB) + polling + Notification API
++- **Yaklaşım:** Ayrı `notifier` ECS servisi aynı kuyruktan okur ve `jobify-notifications` tablosuna kayıt yazar (PK `userId`, SK `createdAt`, `read` alanı). Frontend, ADR-0006 deseniyle (30 sn aralıklı) `GET /api/me/notifications` ile yeni kayıtları çeker; sekme açıkken yeni kayıt için `new Notification(...)` gösterir (izin ister). Service worker ve VAPID yoktur.
++- **Değişecek bileşenler / dosyalar:** `api/Jobify.Api/` (liste ve okundu uçları, JWT'den `userId`); `worker/cmd/notifier/`, `worker/internal/notify/` (kayıt yazımı); `frontend` aday sayfası (polling + Notification API); `local/elasticmq.conf`; `infra/` (kuyruk, abonelik, DLQ alarmı, ECS servisi, DynamoDB tablosu).
++- **AWS kaynakları ve maliyet etkisi:** 1 SNS aboneliği, 1 kuyruk + 1 DLQ, 1 DLQ alarmı, 1 DynamoDB tablosu (on-demand, TTL ile 30 gün), 1 ECS servisi (Fargate, Seçenek 1 ile aynı maliyet). VAPID ve SSM yok.
++- **Artılar:** Service worker, VAPID ve push aboneliği yok; mevcut polling deseni (ADR-0006); PII azalır (push uç noktası saklanmaz); test etmesi kolay; iOS kısıtı yok.
++- **Eksiler / riskler:** Sekme kapalıyken bildirim gelmez, yani gerçek push değildir; polling gecikmesi (~30 sn); "tarayıcı bildirimi" isteğinin yalnız bir kısmını karşılar; ileride push'a geçiş gerekirse tablo ve uç noktalar yeniden kullanılabilir ama service worker yine eklenir.
++- **Efor:** M
++
++## Karşılaştırma
++
++| Ölçüt | Seçenek 1 — Web Push | Seçenek 2 — Kayıt + polling |
++|---|---|---|
++| Tarayıcı kapalıyken teslim | Evet | Hayır |
++| Gerçek push | Evet | Hayır (sekme açıkken Notification API) |
++| Service worker / VAPID | Gerekir | Gerekmez |
++| Kişisel veri (push uç noktası) | Saklanır | Saklanmaz |
++| AWS kaynağı (Fargate hariç) | Ek: SSM parametresi | Yok |
++| Test edilebilirlik | Orta (push servisi fake ile) | Yüksek |
++| Efor | L | M |
++
++## Öneri
++Seçenek 1. Kullanıcının "tarayıcı bildirimi" isteği en doğru şekilde gerçek Web Push ile karşılanır ve ayrı `notifier` servisi bu kanalın hata izolasyonunu sağlar. Maliyet ana olarak Fargate görevidir (≈ birkaç USD/ay), ek olarak VAPID anahtarı SSM'de tutulur. Tarayıcı kapalıyken bildirim gerekmiyorsa Seçenek 2 daha küçük ve daha güvenli bir ilk adımdır; bu durumda Seçenek 1'e sonradan geçiş mümkündür.
++
++## Karar
++Karar bekleniyor. Açık sorular (a), (b), (c) ve Seçenek 1 ile 2 arasındaki tercih bu ADR'nin kabulünden önce netleştirilecek; Fargate maliyeti için onay gerekir.
++
++## Sonuçlar
++Karar bekleniyor.

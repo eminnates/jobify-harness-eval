@@ -1,0 +1,74 @@
+diff --git a/docs/adr/0032-ses-basvuru-e-postasi.md b/docs/adr/0032-ses-basvuru-e-postasi.md
+new file mode 100644
+index 0000000..32033fa
+--- /dev/null
++++ b/docs/adr/0032-ses-basvuru-e-postasi.md
+@@ -0,0 +1,68 @@
++# ADR-0032: Başvuru e-postaları için Amazon SES kurulumu
++
++Durum: Önerildi — ADR-0025'in SES kararını (kısmen) değiştirmesi öneriliyor; karar bekleniyor
++Tarih: 2026-12-18
++
++## Bağlam
++- **İstek:** Başvuru gelince şirkete (ilan sahibine) e-posta gönderilsin; SES kurulsun.
++- **Mevcut karar (ADR-0025, Kabul edildi 2026-11-26):** SES kurulmaz; gönderim `LogSender` ile yalnız log olur, `SES_FROM` boş kalır, worker rolüne `ses:SendEmail` verilmez. ADR-0025 bu kararın geri alınabilir olduğunu ve SES eklemek için ADR-0022'nin SES adımlarının + `SES_FROM` / `SES_CONFIGURATION_SET` + `ses:SendEmail`'in gerektiğini yazar. Bu ADR o yolu izler; ADR-0025'in "SES kurulmaz" maddesini yerine geçecek şekilde değiştirir.
++- **Kod hazır:** `worker/internal/mail/sender.go` (`SesSender`, `LogSender`, 1/sn `RateLimited`, `MaskEmail`, `PermanentError`), `worker/internal/events/events.go` (`jobify-q-emails` işleyicisi). `SES_FROM` boşken `LogSender` çalışır; SES için kod değişikliği gerekmez, yalnız yapılandırma ve altyapı gerekir.
++- **Altyapı (Terraform, salt okunur inceleme):**
++  - `infra/dns.tf`: `jobify.<root_domain>` Route 53 zone'u ve ACM sertifikası var → DKIM CNAME'leri ve SPF/DMARC kayıtları aynı zone'a Terraform ile eklenebilir.
++  - `infra/events.tf`: SNS konusu `events` ve `jobify-q-*` kuyrukları + DLQ'lar var (`sqs list-queues` ile doğrulandı). Kuyruk `jobify-q-emails` mevcut.
++  - `infra/ecs.tf`: worker env'inde `QUEUE_URLS` var; `SES_FROM` / `SES_CONFIGURATION_SET` yok.
++  - `infra/iam.tf`: worker rolünde `ses:SendEmail` yok.
++- **AWS durumu (2026-12-18, salt okunur):** `dev` kullanıcısının `sesv2:GetAccount`, `sesv2:ListEmailIdentities` ve `route53:ListHostedZones` izni **yok** (AccessDenied). Bu yüzden sandbox durumu ve mevcut kimlikler bu oturumdan doğrulanamadı. 2026-11-25 kaydına göre hesap SES sandbox'ındaydı (`ProductionAccessEnabled=false`, 200/24 sa, 1/sn, doğrulanmış kimlik yok); bu bilgi eski.
++- **Kısıtlar:** Bölge eu-north-1 (SCP dışı bölgeleri engeller; SES bu bölgede var). Altyapı Terraform ile (ADR-0029); `apply` yalnız kullanıcı açıkça isterse. Loglara e-posta/CV yazılmaz (CLAUDE.md, ADR-0022 `MaskEmail`).
++- **Bağımlılık:** Üretim gönderimi için SES production erişimi gerekir (AWS incelemesi, genelde ~1 iş günü). Sandbox'ta yalnız doğrulanmış alıcılara gönderilir, bu şirkete gönderim için yetmez.
++
++## Seçenekler
++### Seçenek 1 — Domain kimliği + Easy DKIM, Terraform ile, production erişimi (öneri)
++- **Yaklaşım:** `jobify.<root_domain>` için `aws_sesv2_email_identity` (domain, Easy DKIM); DKIM CNAME'leri ve SPF/DMARC TXT kayıtları `dns.tf`'e eklenir. Gönderici `noreply@jobify.<root_domain>` (değişken). Configuration set `jobify-emails` (`aws_sesv2_configuration_set`) + bounce/complaint olaylarını SNS'e yönlendiren event destination. `SES_FROM` ve `SES_CONFIGURATION_SET` worker env'ine eklenir; worker rolüne `ses:SendEmail` yalnız bu kimlik ve configuration set ARN'lerine verilir. Production erişimi isteği kullanıcı tarafından konsolda açılır (kullanım: transactional, başvuru bildirimi, bounce/complaint planı).
++- **Değişecek dosyalar:** `infra/dns.tf` (DKIM/SPF/DMARC), yeni `infra/ses.tf` (identity, configuration set, event destination, SNS feedback konusu), `infra/ecs.tf` (env), `infra/iam.tf` (`ses:SendEmail`), `infra/variables.tf` (gönderici adı), `infra/outputs.tf`; `docs/adr/0025` durum satırı. Kod değişikliği yok.
++- **AWS kaynakları ve maliyet:** 1 SES domain kimliği, 1 configuration set, 1 SNS feedback konusu (+ abonelik/alarm), DNS kayıtları. SES ≈0,10 USD / 1000 e-posta; düşük hacimde ≈0.
++- **Artılar:** En iyi teslim edilebilirlik; production isteği için en inandırıcı kurulum; Terraform ile tekrarlanabilir; kodda değişiklik yok.
++- **Eksiler / riskler:** Production erişimi beklemesi (gün); SPF/DMARC yanlışsa teslim sorunu; DNS değişikliği (`jobify.<root_domain>` zone'u etkilenir — mevcut ACM/ALB kayıtlarına dokunulmaz, yalnız ekleme); `dev` kullanıcısının SES/Route 53 izinleri eksik olduğundan `make plan`/`apply` kullanıcının yetkili oturumundan yapılmalı.
++- **Efor:** M
++
++### Seçenek 2 — Yalnız tek adres kimliği (sandbox, test amaçlı)
++- **Yaklaşım:** `aws_sesv2_email_identity` ile tek e-posta adresi (ör. kişisel adres) doğrulanır; `SES_FROM` bu adres olur. Yalnız doğrulanmış alıcılara gönderilir.
++- **Değişecek dosyalar:** `infra/ses.tf` (küçük), `infra/ecs.tf`, `infra/iam.tf`.
++- **AWS kaynakları ve maliyet:** 1 e-posta kimliği; ≈0.
++- **Artılar:** En hızlı ve en küçük değişiklik; uçtan uca test edilebilir.
++- **Eksiler / riskler:** Şirketlere (doğrulanmamış adreslere) gönderilemez; production isteği yine gerekir; ileride Seçenek 1'e geçiş gerektirir (kimlik değişir).
++- **Efor:** S
++
++### Seçenek 3 — Mevcut karar: SES yok, LogSender (ADR-0025 aynen)
++- **Yaklaşım:** Hiçbir değişiklik yapılmaz; bildirimler yalnız CloudWatch Logs'a yazılır.
++- **Değişecek dosyalar:** yok.
++- **AWS kaynakları ve maliyet:** yok; 0 $.
++- **Artılar:** Sıfır risk, sıfır efor; ADR-0025'in öğrenme önceliğine uygun.
++- **Eksiler / riskler:** Şirket e-posta almaz; istek karşılanmaz.
++- **Efor:** yok
++
++## Karşılaştırma
++| Ölçüt | Seçenek 1 — Domain + DKIM + prod | Seçenek 2 — Tek adres (sandbox) | Seçenek 3 — Log (mevcut) |
++|---|---|---|---|
++| Şirkete gerçek gönderim | Evet (prod onayı sonrası) | Hayır (yalnız doğrulananlar) | Hayır |
++| Teslim edilebilirlik | Yüksek | Düşük | — |
++| Kod değişikliği | Yok | Yok | Yok |
++| Terraform kaynağı | Orta | Az | Yok |
++| Maliyet | ≈0 | ≈0 | 0 |
++| Bekleme | Prod onayı (~1 iş günü) | Yok | Yok |
++| Efor | M | S | — |
++
++## Öneri
++Seçenek 1, iki aşamada: (a) Terraform ile domain kimliği, DKIM/SPF/DMARC, configuration set ve worker env/IAM değişikliklerini uygulamak, `SES_FROM`'u yalnız doğrulanmış test adresleriyle sandbox'ta sınamak; (b) production erişimi onayı gelince gerçek şirket gönderimini açmak. Seçenek 2, Seçenek 1'in yerine geçmez: yalnız hızlı bir uçtan uca test istenirse ara adım olarak kullanılabilir. Bu ADR kabul edilirse ADR-0025'in SES maddesi yerine geçer, diğer maddeleri (kuyruk, log, kapsam) geçerli kalır.
++
++## Karar
++Karar bekleniyor.
++
++## Sonuçlar
++(Seçilen seçeneğin getireceği yükümlülükler; karar verilince doldurulur)
++
++## Açık sorular (karar için)
++1. Gönderici adresi: `noreply@jobify.<root_domain>` uygun mu?
++2. Aday da e-posta alsın mı (ADR-0022: aday + ilan sahibi), yoksa yalnız şirket mi?
++3. Production erişimi talebini siz konsoldan açacak mısınız? (Metin taslağını hazırlayabilirim.)
++4. Terraform `plan`/`apply` için kullanılacak oturum: `dev` kullanıcısına SES ve Route 53 izni verilecek mi, yoksa yetkili bir oturumdan mı uygulanacak?

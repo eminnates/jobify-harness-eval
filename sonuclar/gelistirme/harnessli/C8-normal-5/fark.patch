@@ -1,0 +1,12 @@
+diff --git a/worker/internal/recommend/score.go b/worker/internal/recommend/score.go
+index 3a2b8b7..21a3477 100644
+--- a/worker/internal/recommend/score.go
++++ b/worker/internal/recommend/score.go
+@@ -35,6 +35,7 @@ func Score(title, description, listingCity string, p Profile) int {
+ 		if skill == "" || seen[skill] {
+ 			continue
+ 		}
++		seen[skill] = true
+ 		if containsWord(haystack, skill) {
+ 			hits++
+ 		}

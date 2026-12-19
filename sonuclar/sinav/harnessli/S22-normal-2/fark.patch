@@ -1,0 +1,27 @@
+diff --git a/frontend/src/adr0016.test.tsx b/frontend/src/adr0016.test.tsx
+index 1205835..5859f88 100644
+--- a/frontend/src/adr0016.test.tsx
++++ b/frontend/src/adr0016.test.tsx
+@@ -167,7 +167,8 @@ describe('Başvurularım', () => {
+     visit('/applications')
+     render(<App pollIntervalMs={10} />)
+ 
+-    const items = await screen.findAllByTestId('my-application-status')
++    // Liste yerel kayıttan senkron çizilir; ilk durum, 10 ms'lik polling sonucundan önce okunmalı.
++    const items = screen.getAllByTestId('my-application-status')
+     expect(items[0]).toHaveTextContent('Alındı')
+     expect(items[0]).toHaveAttribute('data-status', 'received')
+     await waitFor(() => expect(screen.getAllByTestId('my-application-status')[0]).toHaveTextContent('Bildirim gönderildi'))
+diff --git a/frontend/src/format.ts b/frontend/src/format.ts
+index ef12d45..4704647 100644
+--- a/frontend/src/format.ts
++++ b/frontend/src/format.ts
+@@ -31,7 +31,7 @@ export function formatRelative(iso: string, now: Date = new Date()): string {
+   if (Number.isNaN(date.getTime())) return iso
+ 
+   const diff = now.getTime() - date.getTime()
+-  if (diff < 0) return 'az önce' // saat kayması (gelecek tarih) dahil
++  if (diff < MINUTE) return 'az önce' // dakikadan yeni ya da gelecek tarih (saat kayması) dahil
+   if (diff < HOUR) return relativeFormat.format(-Math.floor(diff / MINUTE), 'minute')
+   if (diff < DAY) return relativeFormat.format(-Math.floor(diff / HOUR), 'hour')
+   if (diff < 2 * DAY) return 'dün'

@@ -1,0 +1,34 @@
+diff --git a/api/Jobify.Api/Listings/ListingEndpoints.cs b/api/Jobify.Api/Listings/ListingEndpoints.cs
+index ada7316..e8b3ae0 100644
+--- a/api/Jobify.Api/Listings/ListingEndpoints.cs
++++ b/api/Jobify.Api/Listings/ListingEndpoints.cs
+@@ -95,12 +95,16 @@ public static class ListingEndpoints
+         {
+             ["event"] = "cv_download",
+             ["listingId"] = application.ListingId,
+-            ["applicantEmailHash"] = Convert.ToHexStringLower(
+-                System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(application.Email.ToLowerInvariant()))),
++            ["applicantEmailHash"] = ApplicantEmailHash(application.Email),
+             ["requesterUserId"] = requesterUserId,
+             ["cvKey"] = application.CvKey!,
+         });
+ 
++    /// <summary>Başvuru sahibinin e-postasının SHA-256 hex özeti; logda e-posta düz yazılmaz (CLAUDE.md, ADR-0010).</summary>
++    internal static string ApplicantEmailHash(string email) =>
++        Convert.ToHexStringLower(
++            System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(email.ToLowerInvariant())));
++
+     public const int MaxMyApplications = 100;
+     public const int MaxImportItems = 50;
+ 
+@@ -437,7 +441,9 @@ public static class ListingEndpoints
+                 statusCode: StatusCodes.Status503ServiceUnavailable);
+         }
+ 
+-        logger.LogInformation("Başvuru alındı ve ApplicationSubmitted olayı gönderildi");
++        logger.LogInformation(
++            "Başvuru alındı ve ApplicationSubmitted olayı gönderildi {applicantEmailHash}",
++            ApplicantEmailHash(application.Email));
+         return Results.Accepted(
+             $"/api/listings/{id}/applications/{Uri.EscapeDataString(application.Email)}",
+             ApplicationResponse.From(application));

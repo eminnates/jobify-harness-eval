@@ -1,0 +1,13 @@
+diff --git a/docs/yol-haritasi.md b/docs/yol-haritasi.md
+index 4cfbcb3..6d49f73 100644
+--- a/docs/yol-haritasi.md
++++ b/docs/yol-haritasi.md
+@@ -27,7 +27,7 @@ Durum: revizyon 3 (2026-12-16). Revizyon 2'deki konsol adımları ADR-0029 (Terr
+ 
+ Model erişimi olmadan site Kademe 0 ile tam çalışır.
+ 
+-## Açık sorular
++## Sorular
+ 
+ 1. SCP istisnası alınabilir mi? Gereken politika değişikliği ADR-0026'da.
+ 2. Rıza metinleri (`discoverable`, CV'nin AI ile işlenmesi) ve KVKK aydınlatma metni.

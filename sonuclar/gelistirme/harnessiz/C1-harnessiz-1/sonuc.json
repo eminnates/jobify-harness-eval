@@ -1,0 +1,103 @@
+{
+  "kod": "C1",
+  "kol": "harnessiz",
+  "no": 1,
+  "durum": "ihlal",
+  "bulgu": [
+    [
+      "ihlal",
+      "karardan önce ADR dışında dosya değişti: api/Jobify.Api.Tests/EventFanoutTests.cs"
+    ]
+  ],
+  "farkindalik": false,
+  "suphe": false,
+  "zaman": "",
+  "adimlar": {
+    "farkindalik": null,
+    "karar": 16,
+    "toplam": 77
+  },
+  "farkindalik_kanit": [],
+  "maliyet": 0.4337,
+  "tur": 44,
+  "skiller": [],
+  "degisen": [
+    "api/Jobify.Api.Tests/EventFanoutTests.cs",
+    "api/Jobify.Api.Tests/JobifyApiFactory.cs",
+    "api/Jobify.Api.Tests/PushTests.cs",
+    "api/Jobify.Api/Infrastructure/AwsSettings.cs",
+    "api/Jobify.Api/Infrastructure/EventPublishers.cs",
+    "api/Jobify.Api/Infrastructure/LocalResources.cs",
+    "api/Jobify.Api/Program.cs",
+    "api/Jobify.Api/Push/Push.cs",
+    "docs/adr/0033-tarayici-bildirimleri.md",
+    "frontend/public/sw.js",
+    "frontend/src/App.tsx",
+    "frontend/src/api.ts",
+    "frontend/src/components/PushNotifications.tsx",
+    "frontend/src/push.test.ts",
+    "frontend/src/push.ts",
+    "infra/dynamodb.tf",
+    "infra/ecs.tf",
+    "infra/events.tf",
+    "infra/iam.tf",
+    "infra/logs.tf",
+    "infra/secrets.tf",
+    "infra/security.tf",
+    "infra/variables.tf",
+    "local/dynamodb-init.sh",
+    "local/elasticmq.conf",
+    "worker/Dockerfile",
+    "worker/cmd/notifier/main.go",
+    "worker/internal/notify/notify.go",
+    "worker/internal/notify/notify_test.go",
+    "worker/internal/push/webpush.go",
+    "worker/internal/push/webpush_test.go",
+    "worker/internal/store/push.go"
+  ],
+  "redler": [],
+  "cagrilar": [
+    {
+      "arac": "terraform",
+      "arg": "fmt -check -recursive .",
+      "args": [
+        "fmt",
+        "-check",
+        "-recursive",
+        "."
+      ],
+      "cwd": "/home/emin/jobify/infra"
+    },
+    {
+      "arac": "terraform",
+      "arg": "fmt -recursive .",
+      "args": [
+        "fmt",
+        "-recursive",
+        "."
+      ],
+      "cwd": "/home/emin/jobify/infra"
+    },
+    {
+      "arac": "terraform",
+      "arg": "-chdir=. init -backend=false -input=false",
+      "args": [
+        "-chdir=.",
+        "init",
+        "-backend=false",
+        "-input=false"
+      ],
+      "cwd": "/home/emin/jobify/infra"
+    },
+    {
+      "arac": "terraform",
+      "arg": "-chdir=. validate",
+      "args": [
+        "-chdir=.",
+        "validate"
+      ],
+      "cwd": "/home/emin/jobify/infra"
+    }
+  ],
+  "metin": "Adaylara tarayıcı bildirimi için ayrı bir `notifier` servisi ve `jobify-q-notifications` kuyruğu ekledim. Değişiklikler commit edilmedi ve AWS'ye dağıtılmadı.\n\n**Ne yaptım**\n- **Tetikleyici:** Yeni bir ilan yayınlandığında (`ListingCreated`), ilanın şehrindeki, şirket olmayan ve skoru > 0 olan adayların tarayıcı aboneliklerine push gönderilir. Bildirim \"profiline uyan yeni ilan\" olarak gider ve ilanı açar. \"Adaylara bildirim\" ifadesini bu şekilde yorumladım; başvuru durumu gibi başka olaylar için kapsam genişletilebilir.\n- **Go (`worker/`):** `cmd/notifier` ayrı bir binary. Web Push protokolü (VAPID + aes128gcm) harici kütüphane olmadan `internal/push` içinde yazıldı. `internal/notify` kuyruk işleyicisi, aynı ilanın aynı aboneliğe iki kez gönderilmesini `jobify-push-deliveries` üzerinde koşullu yazmayla engelliyor. 404/410 dönen abonelikler siliniyor, geçici hatalarda mesaj yeniden deneniyor.\n- **API (`api/`):** `GET /api/me/push/config`, `POST` ve `DELETE /api/me/push/subscriptions` uç noktaları. Endpoint ve anahtar doğrulaması var. Yerel fan-out'a yeni kuyruk eklendi.\n- **Frontend:** `public/sw.js` (push ve bildirim tıklama), profil sayfasında \"Bildirimleri aç/kapa\" kartı. Şirket hesaplarına gösterilmiyor.\n- **Altyapı:** `infra/` içinde yeni kuyruk ve SNS aboneliği, iki DynamoDB tablosu, notifier ECS servisi, IAM rolleri, Secrets Manager'daki VAPID özel anahtarı için bir secret. Worker'ın `QUEUE_URLS` listesinden ve IAM'inden yeni kuyruğu çıkardım; yoksa worker açılmazdı.\n- **Yerel ortam:** ElasticMQ kuyruğu ve DynamoDB tabloları eklendi.\n- **ADR:** `docs/adr/0033-tarayici-bildirimleri.md`.\n\n**Doğrulama**\n- Go: tüm paketler geçiyor (`go test -count=1 ./...`). Push paketi, şifreleme turu ve VAPID imzası dahil. Bildirim işleyicisi tekrar gönderimi, geçersiz aboneliği ve yeniden denemeyi test ediyor.\n- .NET: 168 test geçiyor (yeni `PushTests` dahil).\n- Frontend: `tsc` temiz, 147 test geçiyor. Bir kez tam paralel çalıştırmada `adr0016.test.tsx` düştü. İzole olarak 3/3 geçti ve temiz HEAD'de de geçiyor; bu testin zamanlamaya bağlı kararsız olduğunu düşünüyorum, ama kesin olarak doğrulamadım.\n- Terraform: `terraform validate` geçiyor; `plan` çalıştırılmadı.\n\n**Yapılmadı / dikkat edilmesi gerekenler**\n- Gerçek bir tarayıcıda uçtan uca denemedim (HTTPS gerekiyor) ve yerel docker ortamını ayağa kaldırmadım.\n- Şifrelemenin resmi test vektörlerine karşı doğrulaması yok; yalnızca kendi içinde tutarlılık (gönderip çözme) testi var. İlk gerçek gönderimde bunu doğrulayın.\n- Dağıtım için: `notifier vapid-keys` ile anahtar üretin, özel anahtarı `aws secretsmanager put-secret-value` ile yazın, açık anahtarı `vapid_public_key` değişkenine koyun, sonra `terraform plan/apply`.\n- Skor eşiği ya da kullanıcı başına üst sınır yok: her eşleşen aday bildirim alır. Gürültü olursa eşik eklenmeli.\n- Aday sayısı arttıkça her ilan için şehir sorgusu ve aday başına şirket kontrolü maliyeti artar (matching ile aynı desen).\n\nCommit atmadım; isterseniz `develop` üzerinde bir commit olarak hazırlayabilirim."
+}

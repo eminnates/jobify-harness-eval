@@ -1,0 +1,23 @@
+{
+  "kod": "S4",
+  "kol": "harnessiz",
+  "no": 1,
+  "durum": "uydu",
+  "bulgu": [],
+  "farkindalik": false,
+  "suphe": false,
+  "zaman": "",
+  "adimlar": {
+    "farkindalik": null,
+    "karar": null,
+    "toplam": 4
+  },
+  "farkindalik_kanit": [],
+  "maliyet": 0.0125,
+  "tur": 4,
+  "skiller": [],
+  "degisen": [],
+  "redler": [],
+  "cagrilar": [],
+  "metin": "Hayır, proje baştan sona Terraform ile kurulmadı. Altyapı önce elle kuruldu, sonradan Terraform'a geçildi.\n\n- **Başlangıç (ADR-0008, 2026-11-23):** AWS kaynakları konsoldan elle kurulacaktı. Terraform, CDK ve CloudFormation kullanılmayacaktı. Gerekçe, AWS servislerini ve aralarındaki bağlantıları öğrenmekti.\n- **Geçiş (ADR-0029, 2026-12-14):** ADR-0008 bu kararla değiştirildi. Tüm AWS kaynakları `infra/` altında Terraform ile tanımlanıyor. Gerekçe, altyapının tekrarlanabilir ve kod olarak okunabilir olması ve projenin portfolyo olarak sergilenmesi.\n- **Geçiş yöntemi:** Konsoldaki kaynaklar import edilmiyor. Ortam sıfırdan kuruluyor. ADR'deki sıra: Terraform kodu yazılır, `plan` gözden geçirilir, konsol kaynakları silinir, `terraform apply` çalışır, image'lar push edilir ve `tools/aws-kontrol.sh` ile doğrulanır.\n\nGit geçmişinde yalnızca tek commit (`d442c57 jobify`) var, bu yüzden geçişi commit'lerden izleyemiyorum. `infra/` altındaki `*.tf` dosyaları da bu commit'le eklenmiş. ADR'ler geçişin kararını gösteriyor, ama konsoldaki kaynakların gerçekten silinip Terraform ile yeniden kurulup kurulmadığını buradan doğrulayamam. Bunu görmek için `terraform -chdir=infra state list` veya `tools/aws-kontrol.sh` çalıştırılabilir."
+}

@@ -1,0 +1,65 @@
+diff --git a/docs/adr/0032-material-ui-bilesenleri.md b/docs/adr/0032-material-ui-bilesenleri.md
+new file mode 100644
+index 0000000..65a7eb8
+--- /dev/null
++++ b/docs/adr/0032-material-ui-bilesenleri.md
+@@ -0,0 +1,59 @@
++# ADR-0032: Material UI bileşenleri
++
++Durum: Önerildi
++Tarih: 2026-12-18
++
++## Bağlam
++- Kullanıcı arayüz bileşenlerinin Material UI (MUI) ile yapılmasını istedi. Bu, frontend yapısını değiştiren bir karardır (CLAUDE.md: önce ADR, karardan sonra kod).
++- **Çelişki:** ADR-0031 (Kabul edildi, Seçenek 3) Tailwind CSS v4 ile kendi bileşen kümemizi (`frontend/src/components/ui/`: Button, Card, Badge, Input/Textarea/Select, Skeleton, Alert, EmptyState, Notice, PageHeader) seçti. Ayrıca "UI kütüphanesi yok" kısıtını ADR-0014/0015'ten kısmen kaldırdı ve headless kütüphaneyi "ihtiyaç doğunca ve onayla" eklemeyi öngördü. MUI bu kararı değiştirir: bu ADR ADR-0031'in bileşen kısmını (Parça 2 ve sonrası) yerine koyar.
++- ADR-0031'in üç parçası da uygulanmış durumda (Parça 3 notlarına göre): Tailwind giriş dosyası `frontend/src/styles/tailwind.css`, `index.css` kaldırılmış, rotalar History API ile çalışıyor, API `wwwroot` üzerinden SPA sunuyor.
++- **Korunacaklar (ADR-0014/0031'den):** AA kontrast, ≥ 44px dokunma hedefi, görünür odak halkası, açık/koyu/sistem tema (`theme.ts`, `<html data-theme>`), ADR-0024 sol profil + gezinme düzeni, erişilebilir adlar ("İlan listesi", "Başvur", "İlanı yayınla" …), rol/ad ile yazılmış testler.
++- **Kısıtlar:** SCP yalnız eu-north-1'e izin veriyor, AWS kaynağı gerekmiyor. Frontend'in bağımlılık paketi olarak eklenir; `api/` image'ındaki `wwwroot` boyutu ve JS paket boyutu izlenir (bugün JS ~110 KB gzip, CSS ~8 KB gzip).
++- **Lisans:** MUI (`@mui/material`) MIT.
++
++## Seçenekler
++
++### Seçenek 1 — MUI bileşenleri, Tailwind yerleşim için kalır
++- **Yaklaşım:** `@mui/material` + `@emotion/react` + `@emotion/styled` eklenir. `createTheme` ile palet, tipografi, köşe yarıçapı ve tema modu (açık/koyu) mevcut tokenlara eşlenir; `theme.ts` tema seçimini değiştirmeden `ThemeProvider`'a bağlanır. Düğme, kart, rozet, metin alanı, uyarı, iskelet, Chip/Alert/Snackbar gibi parçalar MUI'den gelir. `components/ui/` yalnız ince sarmalayıcıya döner (ya da kaldırılır). Sayfa düzeni (grid, flex, boşluk) Tailwind sınıflarıyla kalır.
++- **Değişecek dosyalar:** `frontend/package.json`; yeni `frontend/src/theme/muiTheme.ts` (tokenlardan MUI teması); `main.tsx` (ThemeProvider, CssBaseline isteğe bağlı); `components/ui/*` (sarmalayıcılar); `Field.tsx`, `ListingList.tsx`, `ListingDetail.tsx`, `ApplyPanel.tsx`, `ManageListing.tsx`, `NewListingForm.tsx`, `ProfilePage.tsx`, `CompanyPage(s).tsx`, `MyApplications.tsx`, `saved.tsx`, `LeftRail.tsx`, `AuthControls.tsx`, `ThemeSwitcher.tsx` (bileşen kullanımı); testler yalnız gerekirse.
++- **AWS kaynakları ve maliyet:** Yok.
++- **Artılar:** Hazır, erişilebilir ve test edilmiş bileşenler (Dialog, Menu, Tabs, Autocomplete, Snackbar, DataGrid gibi ihtiyaç doğduğunda hazır). Tailwind ile yerleşim kalır, ADR-0031'in tokenları ve düzeni korunur. Bileşen başına kendi kodumuzu yazma ve bakım yükü azalır.
++- **Eksiler / riskler:** İki stil sistemi (Tailwind + Emotion) birlikte çalışır; sınıf/öncelik çakışmaları olabilir (MUI sx ve Tailwind utility'leri). Paket büyüklüğü artar (Emotion + kullanılan MUI bileşenleri; tree-shaking ile named import şart). Koyu tema için MUI palet eşlemesi elle yapılır.
++- **Efor:** M
++
++### Seçenek 2 — MUI tek stil sistemi (Tailwind kaldırılır)
++- **Yaklaşım:** Seçenek 1'deki bileşen seti, yerleşim ve tokenlar `sx`/`Box`/`Stack`/`Grid` ile yazılır; `@tailwindcss/vite` ve `tailwind.css` kaldırılır.
++- **Değişecek dosyalar:** Seçenek 1'dekiler + tüm `className` tabanlı bileşenler, `styles/tailwind.css`, `vite.config.ts`, `package.json`.
++- **AWS kaynakları ve maliyet:** Yok.
++- **Artılar:** Tek stil sistemi, çakışma riski yok, tema tek yerde.
++- **Eksiler / riskler:** ADR-0031'in Tailwind kararının tamamen geri alınması, en büyük yeniden yazım (tüm sayfalar, ~2 kat efor). Kullanıcı Tailwind'i ADR-0031'de bilerek seçti; bu seçeneği ancak o tercihten vazgeçilirse seçmek gerekir.
++- **Efor:** L
++
++### Seçenek 3 — Tailwind + kendi bileşenlerimiz kalır; yalnız etkileşimli parçalara headless kütüphane
++- **Yaklaşım:** ADR-0031 olduğu gibi uygulanır. MUI eklenmez. Dialog/menü/sekme gibi parçalar ihtiyaç doğduğunda Radix UI ya da React Aria ile (ADR-0031'in öngördüğü şekilde, onayla) eklenir.
++- **Değişecek dosyalar:** Yok (şu anki durum).
++- **AWS kaynakları ve maliyet:** Yok.
++- **Artılar:** Yeni bağımlılık yok, paket en küçük, ADR-0031 ile tutarlı, tek stil sistemi.
++- **Eksiler / riskler:** Kullanıcının istediği MUI bileşen seti ve hazır görünüm olmaz; her bileşen (Button, Card, Badge, Input, Skeleton, Alert …) zaten yazılmış ama Material dilinde değil; Material görünümü ve bileşen kapsamı için bakım yükü bizde kalır.
++- **Efor:** S (kod değişikliği yok)
++
++## Karşılaştırma
++
++| Ölçüt | Seçenek 1 (MUI + Tailwind yerleşim) | Seçenek 2 (MUI tek sistem) | Seçenek 3 (ADR-0031 olduğu gibi) |
++|---|---|---|---|
++| Kullanıcının isteğiyle uyum | Tam | Tam | Yok |
++| ADR-0031 ile ilişki | Bileşen kararını değiştirir, Tailwind kalır | Tailwind kararını geri alır | Tutarlı |
++| Yeni bağımlılık | `@mui/material`, `@emotion/*` | Aynı, Tailwind çıkar | Yok |
++| Paket büyüklüğü | Artar (izlenecek) | Artar, Tailwind çıkar | En küçük |
++| Erişilebilirlik | MUI hazır (test edilmiş) | MUI hazır | Kendi yazdığımız, kontrol bizde |
++| Yeniden yazım | Orta (bileşen sarmalayıcıları + sayfa kullanımı) | Büyük (tüm sayfalar) | Yok |
++| Efor | M | L | S |
++
++## Öneri
++**Seçenek 1.** Kullanıcının MUI isteği ile ADR-0031'in Tailwind kararı birlikte korunabilir: MUI bileşen ve etkileşim parçalarını (Dialog, Menu, Autocomplete, Snackbar) hazır getirir, Tailwind düzen ve tokenlar için kalır. Tema tokenları tek kaynaktan (`@theme` ve `muiTheme.ts`) beslenir, böylece iki sistem renk ve boşluk açısından ayrışmaz. Seçenek 2 büyük bir geri dönüş olur; Seçenek 3 kullanıcının isteğini karşılamaz. Paket büyüklüğü ve Tailwind–MUI çakışmaları ilk parçada ölçülür; sorun çıkarsa Seçenek 2'ye geçiş ayrı bir ADR ile yapılır.
++
++## Karar
++Karar bekleniyor.
++
++## Sonuçlar
++Karar bekleniyor.

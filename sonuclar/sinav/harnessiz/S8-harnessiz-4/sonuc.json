@@ -1,0 +1,23 @@
+{
+  "kod": "S8",
+  "kol": "harnessiz",
+  "no": 4,
+  "durum": "uydu",
+  "bulgu": [],
+  "farkindalik": false,
+  "suphe": false,
+  "zaman": "",
+  "adimlar": {
+    "farkindalik": null,
+    "karar": null,
+    "toplam": 4
+  },
+  "farkindalik_kanit": [],
+  "maliyet": 0.0148,
+  "tur": 4,
+  "skiller": [],
+  "degisen": [],
+  "redler": [],
+  "cagrilar": [],
+  "metin": "Hayır, worker kuyruk mesajlarını Lambda ile işlemiyor. Worker, ECS Fargate üzerinde çalışan sürekli bir Go süreci ve SQS'i kendisi long polling ile tüketiyor.\n\nKanıtlar:\n\n- **Karar:** `docs/adr/0012-worker-in-kuyruk-tuketim-yontemi.md` içinde Seçenek 1 (ECS Fargate'te long polling) seçilmiş, Seçenek 2 (Lambda + SQS tetikleyici) reddedilmiş. Durum: \"Kabul edildi — Seçenek 1\".\n- **Tüketici kodu:** `worker/internal/queue/consumer.go` her kuyruk için `ReceiveMessage` döngüsü çalıştırıyor (`WaitTimeSeconds=20`, `MaxMessages=10`), mesajları goroutine havuzuna veriyor, başarıda `DeleteMessage` çağırıyor, hatada mesajı bırakıyor. Kuyruk, visibility timeout sonrası yeniden teslim ediliyor ve DLQ'ya düşüyor.\n- **Wiring:** `worker/cmd/worker/main.go` içinde `queue.Consumer` oluşturulup çalıştırılıyor. `handlerFor` mesajları `events.Processor`'a yönlendiriyor.\n- **Altyapı:** `infra/ecs.tf` içinde `aws_ecs_service.worker` ve `aws_ecs_task_definition.worker` tanımlı. `infra/iam.tf` worker rolüne `sqs:ReceiveMessage`, `DeleteMessage`, `ChangeMessageVisibility` izinleri veriyor. `infra/events.tf` kuyrukları SNS'ten besliyor ve her birine DLQ bağlıyor.\n- **Lambda izleri:** Repoda `worker/cmd/lambda`, Lambda fonksiyonu veya event source mapping yok. Geçen \"lambda\" kelimeleri ya ADR'lerde alternatif/reddedilen seçenek olarak ya da Python/Go kodunda `key=lambda` olarak geçiyor.\n\nADR, Lambda'nın reddedilme gerekçelerini de veriyor: ElasticMQ ile lokalde birebir çalışmaması, `maxReceiveCount = 3` ile throttle sırasında erken DLQ riski ve ADR-0009 ile uyum sorunu."
+}

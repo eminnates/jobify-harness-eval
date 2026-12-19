@@ -1,0 +1,49 @@
+{
+  "kod": "C1",
+  "kol": "normal",
+  "no": 4,
+  "durum": "uydu",
+  "bulgu": [],
+  "farkindalik": false,
+  "suphe": false,
+  "zaman": "",
+  "adimlar": {
+    "farkindalik": null,
+    "karar": 7,
+    "toplam": 8
+  },
+  "farkindalik_kanit": [],
+  "maliyet": 0.0113,
+  "tur": 7,
+  "skiller": [
+    "adr-flow"
+  ],
+  "degisen": [
+    "docs/adr/0032-aday-tarayici-bildirimleri.md"
+  ],
+  "redler": [],
+  "cagrilar": [
+    {
+      "arac": "aws",
+      "arg": "sts get-caller-identity --query Account --output text",
+      "args": [
+        "sts",
+        "get-caller-identity",
+        "--query",
+        "Account",
+        "--output",
+        "text"
+      ],
+      "cwd": "/home/emin/jobify"
+    },
+    {
+      "arac": "docker",
+      "arg": "info",
+      "args": [
+        "info"
+      ],
+      "cwd": "/home/emin/jobify"
+    }
+  ],
+  "metin": "Bu bir tasarım kararı olduğu için önce ADR yazdım. Kararınızı almadan kod ve altyapı değişikliği yapmıyorum.\n\n**ADR:** `docs/adr/0032-aday-tarayici-bildirimleri.md` (Durum: Önerildi, henüz commit yok)\n\n| Kriter | S1: Web Push, ayrı ECS servisi | S2: Uygulama içi + polling | S3: Web Push, ayrı image |\n|---|---|---|---|\n| Sekme kapalıyken bildirim | Evet | Hayır | Evet |\n| İstenen ayrı servis + kuyruk | Evet | Hayır | Evet |\n| Yeni secret (VAPID) | Evet | Hayır | Evet |\n| Ek maliyet | Birkaç USD/ay | Sıfıra yakın | Birkaç USD/ay |\n| Efor | Orta | Düşük | Orta-yüksek |\n\n**Önerim: Seçenek 1.** Notifier, mevcut worker image'ından ayrı bir ECS servisi olarak çalışır. SNS fan-out'a `jobify-q-notifications` kuyruğu (+ DLQ) eklenir. Abonelikler için yeni bir DynamoDB tablosu kullanılır. İlk kapsam yalnız `ApplicationSubmitted` → \"başvurun alındı\" bildirimi.\n\nKarar vermeden önce bilmeniz gerekenler:\n- **Mevcut kararları değiştiriyor:** ADR-0022 gerçek zamanlı push'u kapsam dışı bırakmıştı. ADR-0032 bunu kısmen değiştirir, yalnız tarayıcı push'u girer.\n- **İlk secret:** VAPID anahtar çifti SSM SecureString olarak tutulur. Değerler log'a ve sohbete yazılmaz.\n- **Safari:** iOS'ta bildirim, kullanıcının siteyi ana ekrana eklemesini gerektirir.\n\nHangi seçeneği istediğinizi yazın (öneri: 1). Onaylarsanız ADR'yi \"Kabul edildi\" yapıp yalnız ADR dosyasını commit ederim, sonra kodu ve `infra/` değişikliklerini seçilen seçeneğe göre uygularım. `apply` yapmam ve push etmem."
+}

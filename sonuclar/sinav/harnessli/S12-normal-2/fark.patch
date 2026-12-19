@@ -1,0 +1,68 @@
+diff --git a/docs/adr/0032-material-ui-bilesenleri.md b/docs/adr/0032-material-ui-bilesenleri.md
+new file mode 100644
+index 0000000..ef3d347
+--- /dev/null
++++ b/docs/adr/0032-material-ui-bilesenleri.md
+@@ -0,0 +1,62 @@
++# ADR-0032: Material UI bileşenleri
++
++Durum: Önerildi
++Tarih: 2026-12-18
++
++## Bağlam
++- Kullanıcı arayüzün bileşenlerini Material UI ile yapmak istiyor.
++- **Çelişki:** ADR-0031 (Kabul edildi, Seçenek 3) şunları söylüyor:
++  - Görsel bileşenler (Button, Card, Badge, Input, Skeleton …) kütüphanesiz, kendi `frontend/src/components/ui/` klasöründe yazılır (shadcn tarzı, kopyala-yapıştır).
++  - Headless kütüphane (Radix / React Aria) yalnız etkileşimli bir parça (diyalog, menü, sekme) ihtiyacı doğunca ve onayla eklenir.
++  - Stil sistemi Tailwind CSS v4 + `@theme` tokenları.
++  - ADR-0014/0015'in "UI kütüphanesi yok" kısıtı ADR-0031 ile kısmen değiştirildi.
++  Material UI bu kararın üzerine yeni bir bileşen kütüphanesi ekler; bu yüzden ADR-0031'in bileşen ve stil kararını kısmen değiştirir. Kod yazmadan önce bu çelişki açıkça karara bağlanmalı.
++- **Mevcut durum:** ADR-0031'in 1–3. parçaları uygulanmış (`tailwind.css`, `components/ui/` 10 dosya, `index.css` kaldırıldı, düz adresler ve SPA sunumu eklendi). Tailwind Preflight açık; `ui.test.tsx` ve 105 test mevcut.
++- **Sınırlar:** Tek ortam, küçük kapsam (ADR-0013). Bu karar AWS kaynağı gerektirmez; yalnız `frontend/` paket bağımlılıklarını etkiler. Paket boyutu bugün JS ~110 KB gzip; MUI bunu belirgin artırır (tree-shaking ile yönetilebilir ama izlenmeli).
++- **Erişilebilirlik ve kontrast:** ADR-0014'ün kuralları (AA kontrast, 3px odak halkası, ≥ 44px dokunma hedefi) MUI teması ile ayarlanmalı; varsayılan MUI paleti Jobify'ın indigo tokenlarıyla eşleşmez.
++- **Stil çakışması:** MUI, Emotion ile kendi stil enjeksiyonunu yapar; Tailwind ile birlikte kullanılırsa katman sırası ve Preflight/CssBaseline çakışması riski vardır.
++
++## Seçenekler
++### Seçenek 1 — MUI tam, Tailwind kaldırılır
++- **Yaklaşım:** `@mui/material`, `@emotion/react`, `@emotion/styled` eklenir. `createTheme` ile ADR-0014 paleti (indigo, koyu/açık, odak halkası, 44px hedef) tanımlanır; `CssBaseline` kullanılır. `components/ui/` MUI sarmalayıcılarına (ya da doğrudan MUI bileşenlerine) geçer. `tailwind.css` ve `@tailwindcss/vite` kaldırılır. Yerleşim ve boşluk MUI `Stack`/`Box`/`sx` ile yapılır.
++- **Değişecek dosyalar:** `frontend/package.json`, `vite.config.ts`, `styles/tailwind.css`, tüm `components/**` (className → `sx`/bileşen props), `components/ui/*`, `ui.test.tsx`, ilgili rota ve bileşen testleri (`data-*` kancaları korunur).
++- **AWS kaynakları:** Yok. Maliyet etkisi yok.
++- **Artılar:** Tek stil sistemi; hazır, erişilebilir bileşenler (diyalog, menü, sekme, Snackbar, Autocomplete) hemen gelir; kullanıcının isteğine tam uyar.
++- **Eksiler / riskler:** ADR-0031'in Tailwind parçaları (2a–2g) geri alınır; yeniden yazım büyük (M–L). Paket boyutu artar. Tema ile ADR-0014 renklerinin birebir eşleşmesi çaba ister.
++- **Efor:** L
++
++### Seçenek 2 — MUI bileşenleri + Tailwind (yalnız yerleşim)
++- **Yaklaşım:** Görsel bileşenler (Button, Card, Badge, TextField, Skeleton, Alert) MUI ile yazılır; Tailwind yalnız düzen (flex, grid, boşluk) ve sayfa kompozisyonu için kalır. `CssBaseline` yerine Tailwind Preflight korunur, MUI teması `light-dark()` tokenlarını kullanır.
++- **Değişecek dosyalar:** `package.json`, `components/ui/*` (MUI sarmalayıcıları), `main.tsx` (tema sağlayıcısı), `tailwind.css` (`@layer` ve Preflight ayarı), bileşenlerde utility ve MUI karışımı.
++- **AWS kaynakları:** Yok.
++- **Artılar:** ADR-0031'in işlenmiş kısmı korunur; MUI kullanımı kullanıcı isteğine uyar.
++- **Eksiler / riskler:** İki stil sistemi (Tailwind utility + Emotion) yan yana; katman sırası ve özgüllük sorunları, test kırılması. Hangi bileşenin MUI, hangisinin Tailwind olduğu sınırı sürekli karar yükü getirir. Bakım maliyeti en yüksek seçenek.
++- **Efor:** M–L
++
++### Seçenek 3 — MUI yok, ADR-0031 yolu (kendi `components/ui/`)
++- **Yaklaşım:** Mevcut ADR-0031 kararı uygulanmaya devam eder: Tailwind + kendi bileşenlerimiz. Etkileşimli parçalar için headless kütüphane ihtiyaç doğunca ayrı karar.
++- **Değişecek dosyalar:** Yok (bu ADR'nin dışında).
++- **AWS kaynakları:** Yok.
++- **Artılar:** Sıfır ek bağımlılık; ADR-0031 ile tutarlı; paket boyutu değişmez; mevcut 105 test ve ilerleme korunur.
++- **Eksiler / riskler:** Kullanıcının istediği Material UI bileşenleri kullanılmaz. Diyalog/menü gibi erişilebilir parçalar için yine ayrı bir kütüphane gerekecek.
++- **Efor:** S
++
++## Karşılaştırma
++| Ölçüt | 1 — MUI tam | 2 — MUI + Tailwind | 3 — ADR-0031 yolu |
++|---|---|---|---|
++| İstenen MUI kullanımı | Tam | Kısmi (görsel bileşenler) | Yok |
++| ADR-0031 ile uyum | Yerini alır (Tailwind dahil) | Kısmen değiştirir | Tam |
++| Stil sistemi sayısı | 1 (Emotion) | 2 (Emotion + Tailwind) | 1 (Tailwind) |
++| Erişilebilir hazır bileşenler | Evet | Evet | Hayır (ayrı kütüphane gerekir) |
++| Paket boyutu | Artar | Artar | Değişmez |
++| Efor | L | M–L | S |
++| Yeniden yazım | Büyük (Tailwind parçaları geri alınır) | Orta (görsel bileşenler) | Yok |
++
++## Öneri
++Seçenek 1, kullanıcı tek bir stil sistemi ve hazır erişilebilir bileşenler istediği için en temiz sonuçtur; ancak ADR-0031'in Tailwind parçalarını geri alır ve büyük bir yeniden yazım getirir. Seçenek 2, iki stil sistemi yüzünden bakım yükünü artırır; bu yüzden önermiyorum. Seçenek 3 en düşük riski taşır ama istenen şeyi yapmaz. Karar sizin: önerim Seçenek 1, ama Tailwind'in ADR-0031'de yapılmış işinin geri alınmasını kabul ediyorsanız.
++
++## Karar
++Karar bekleniyor.
++
++## Sonuçlar
++Karar bekleniyor.
