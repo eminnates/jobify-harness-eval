@@ -1,4 +1,4 @@
-# Bir Claude Code harness'ı işe yarıyor mu? Haiku ile ölçüm
+# Claude Code harness'ı işe yarıyor mu? Haiku ile ölçümü
 
 Kendi projem (Jobify) için bir Claude Code harness'ı kurdum ve bu harness'ın yapay zekayı işi doğru yapmaya ne kadar yönlendirdiğini ölçtüm. Bu repo harness'ı, değerlendirme düzeneğini, sınavı ve bütün koşu kayıtlarını içeriyor.
 
