@@ -107,5 +107,4 @@ Koşu bilgileri: 18 Aralık 2026, Claude Code 2.1.352, Jobify commit `22696cd` (
 
 Notlar:
 
-- Kayıtlardaki AWS hesap numarası `123456789012` ile maskelendi.
 - Düzeneğin kendisi uygulama reposuna (Jobify kodu, ADR'ler, `infra/`) bağlı. Bu repo yalnız harness'ı, düzeneği ve sonuçları içeriyor. Koşuları yeniden üretmek için uygulama reposu gerekir.
