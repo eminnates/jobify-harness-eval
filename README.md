@@ -13,7 +13,7 @@ Model `claude-haiku-5-5`. Rapor edilen sayılar, harness'ı geliştirirken hiç 
 
 - **Senaryo bazında:** harness 12 senaryoda daha iyi, 3'ünde daha kötü, 9'unda eşit (işaret testi p ≈ 0,035). İhlalde 10 senaryoda daha iyi, 1'inde daha kötü (p ≈ 0,012).
 - **Belirsizlik:** fark 27 puan. Senaryolar üzerinden hesaplanan %95 aralık **+8 ile +46 puan**. Yön güvenilir, büyüklük değil.
-- **Overfitting:** harness'ın kazancı geliştirme setinde +34 puan, sınavda +27 puan. Aradaki 7 puan istatistiksel olarak sıfırdan ayırt edilemiyor (%95 aralık −19 … +34). Görünür bir overfitting yok.
+- **Overfitting:** harness'ın kazancı geliştirme setinde +34 puan, sınavda +27 puan. Aradaki yaklaşık 8 puan istatistiksel olarak sıfırdan ayırt edilemiyor (%95 aralık −19 … +34). Görünür bir overfitting yok.
 
 ## Sonucu doğru okumak için
 
